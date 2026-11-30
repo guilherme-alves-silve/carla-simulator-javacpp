@@ -82,6 +82,36 @@ public final class Client extends NativeHandle<CarlaNative.ClientHandle> {
     }
 
     /**
+     * Loads a map on the server and returns the world of the new
+     * episode.
+     *
+     * <p>The call blocks until the server finished loading the map: the
+     * episode is restarted, every actor of the previous episode is
+     * destroyed and the world settings go back to their defaults
+     * (the server is restarted in asynchronous mode, so the caller
+     * has to apply the settings it wants again).</p>
+     *
+     * <p>The map is identified by its short name — {@code "Town02_Opt"},
+     * not {@code "/Game/Carla/Maps/Town02_Opt"} — which is the name
+     * the CARLA server prints in its log when the episode starts.</p>
+     *
+     * @param mapName short name of the map to load, for example
+     *                {@code "Town02_Opt"}.
+     * @return a new {@link World} bound to the freshly loaded episode.
+     * @throws CarlaException          if the client is already closed or
+     *                                  the server does not know the map.
+     * @throws IllegalArgumentException if {@code mapName} is
+     *                                  {@code null} or blank.
+     */
+    public World loadWorld(String mapName) {
+        if (null == mapName || mapName.isBlank()) {
+            throw new IllegalArgumentException("mapName cannot be null or blank");
+        }
+
+        return new World(handle().LoadWorld(mapName));
+    }
+
+    /**
      * Starts a server-side recording with the default options.
      *
      * <p>This is a convenience overload of
@@ -326,6 +356,7 @@ public final class Client extends NativeHandle<CarlaNative.ClientHandle> {
      */
     @Override
     protected void release(CarlaNative.ClientHandle handle) {
-        CarlaNative.DeleteClientHandle(handle);
+        handle.deallocate(false);               // disarm the JavaCPP deallocator, do not free
+        CarlaNative.DeleteClientHandle(handle); // performs the single C++ delete
     }
 }

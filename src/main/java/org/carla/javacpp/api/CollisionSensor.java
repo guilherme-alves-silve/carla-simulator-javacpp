@@ -68,7 +68,8 @@ public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSen
                 event.GetNormalImpulseY(),
                 event.GetNormalImpulseZ());
         } finally {
-            CarlaNative.DeleteCollisionEventHandle(event);
+            event.deallocate(false);                       // disarm the JavaCPP deallocator, do not free
+            CarlaNative.DeleteCollisionEventHandle(event); // performs the single C++ delete
         }
     }
 
@@ -138,11 +139,12 @@ public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSen
     @Override
     protected void release(CarlaNative.CollisionSensorHandle handle) {
         stop();
-        CarlaNative.DeleteCollisionSensorHandle(handle);
+        handle.deallocate(false);                        // disarm the JavaCPP deallocator, do not free
+        CarlaNative.DeleteCollisionSensorHandle(handle); // performs the single C++ delete
     }
 
     private void runListener(CollisionEventListener listener) {
-        while (listening && !isClosed()) {
+        while (listening && isOpen()) {
             var event = pollEvent(250);
             if (event != null) {
                 listener.onCollision(event);

@@ -13,6 +13,21 @@ import org.bytedeco.javacpp.Pointer;
  * the {@link #release(Pointer)} method implemented by each
  * subclass.</p>
  *
+ * <p><b>Ownership rule.</b> Every native handle is freed exactly
+ * once, by the native {@code Delete*Handle} function: that function
+ * performs the single C++ {@code delete} on the handle object. The
+ * {@link #release(Pointer)} implementation must therefore call
+ * {@link Pointer#deallocate(boolean)} with {@code false} first, to
+ * disarm the JavaCPP deallocator, and then call the native
+ * {@code Delete*Handle} function of the matching handle type. The
+ * {@code deallocate(false)} call removes the pointer from the
+ * garbage collector queue without running the deallocator, so the
+ * collector can never free the same block a second time; for the
+ * handles allocated by JavaCPP itself it is what disarms the
+ * deallocator, and for the handles returned by a native function it
+ * is a harmless no-op, since no deallocator was ever set for
+ * them.</p>
+ *
  * <p>Package-private: only the {@code org.carla.javacpp.api}
  * subclasses use this base class, but they expose it indirectly
  * through {@link AutoCloseable}.</p>
@@ -35,7 +50,7 @@ abstract class NativeHandle<T extends Pointer> implements AutoCloseable {
      * @throws CarlaException if the handle is already closed.
      */
     final T handle() {
-        if (handle == null) {
+        if (null == handle) {
             throw new CarlaException(getClass().getSimpleName() + " is already closed");
         }
         return handle;
@@ -48,8 +63,8 @@ abstract class NativeHandle<T extends Pointer> implements AutoCloseable {
      * @return {@code true} when the native pointer has been
      *         released, {@code false} otherwise.
      */
-    final boolean isClosed() {
-        return handle == null;
+    final boolean isOpen() {
+        return null != handle;
     }
 
     /**
@@ -71,8 +86,14 @@ abstract class NativeHandle<T extends Pointer> implements AutoCloseable {
     /**
      * Releases the underlying native pointer.
      *
-     * <p>Implemented by every subclass to call the appropriate
-     * <code>Delete*Handle</code> native function.</p>
+     * <p>Implemented by every subclass to release the native
+     * resource. The implementation must call
+     * {@link Pointer#deallocate(boolean)} with {@code false} to
+     * disarm the JavaCPP deallocator, and then call the native
+     * {@code Delete*Handle} function of the matching handle type,
+     * which performs the single C++ {@code delete}. The native
+     * function is the only one that frees the block, so the memory
+     * is released exactly once.</p>
      *
      * @param handle the native pointer to release; always non-null
      *               when called from {@link #close()}.

@@ -100,7 +100,8 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
             }
             return spawnPoints;
         } finally {
-            CarlaNative.DeleteTransformListHandle(nativeResult);
+            nativeResult.deallocate(false);                      // disarm the JavaCPP deallocator, do not free
+            CarlaNative.DeleteTransformListHandle(nativeResult); // performs the single C++ delete
         }
     }
 
@@ -205,6 +206,55 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
     }
 
     /**
+     * Returns a random location on the pedestrian navigation mesh.
+     *
+     * <p>The navigation mesh is the set of points where a pedestrian can
+     * stand; it is the natural spawn area for walkers.</p>
+     *
+     * @return a random location, or {@link Optional#empty()} when the
+     *         map has no pedestrian navigation mesh.
+     * @throws CarlaException if the world is already closed.
+     */
+    public Optional<Location> getRandomLocationFromNavigation() {
+        var value = handle().GetRandomLocationFromNavigation();
+        if (!value.found()) {
+            return Optional.empty();
+        }
+        return Optional.of(new Location(value.x(), value.y(), value.z()));
+    }
+
+    /**
+     * Sets how often the pedestrians are allowed to cross the road.
+     *
+     * @param percentage probability in {@code [0, 1]}: {@code 0.0}
+     *                    means no pedestrian crosses the road and
+     *                    {@code 1.0} means every pedestrian crosses
+     *                    when it needs to.
+     * @throws CarlaException          if the world is already closed.
+     * @throws IllegalArgumentException if {@code percentage} is out of
+     *                                  the {@code [0, 1]} range.
+     */
+    public void setPedestriansCrossFactor(float percentage) {
+        if (percentage < 0f || percentage > 1f) {
+            throw new IllegalArgumentException("percentage must be in [0, 1], got: " + percentage);
+        }
+        handle().SetPedestriansCrossFactor(percentage);
+    }
+
+    /**
+     * Seeds the random number generator of the pedestrians module.
+     *
+     * <p>With the same seed, the same pedestrians are spawned at the
+     * same places — the seed makes an experiment reproducible.</p>
+     *
+     * @param seed the seed.
+     * @throws CarlaException if the world is already closed.
+     */
+    public void setPedestriansSeed(int seed) {
+        handle().SetPedestriansSeed(seed);
+    }
+
+    /**
      * Spawns an actor in the world from the given blueprint and
      * transform.
      *
@@ -273,6 +323,42 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
     public Vehicle trySpawnVehicle(Blueprint blueprint, Transform transform) {
         var actor = handle().TrySpawnActor(blueprint.handle(), transform.toNative());
         return actor == null || actor.isNull() ? null : new Vehicle(actor);
+    }
+
+    /**
+     * Spawns a pedestrian (walker) from a walker blueprint.
+     *
+     * <p>Functionally equivalent to {@link #spawnActor(Blueprint, Transform)}
+     * but returns a more specific {@link Walker} so walker-only APIs
+     * (such as {@link Walker#applyControl(WalkerControl)}) are available
+     * without a cast.</p>
+     *
+     * @param blueprint walker blueprint (for example
+     *                  {@code walker.pedestrian.0001}).
+     * @param transform initial transform; the walker must stand on the
+     *                  pedestrian navigation mesh.
+     * @return a new {@link Walker}.
+     * @throws CarlaException if the spawn fails — most often because
+     *                        the position is not on the navigation
+     *                        mesh.
+     */
+    public Walker spawnWalker(Blueprint blueprint, Transform transform) {
+        return new Walker(handle().SpawnActor(blueprint.handle(), transform.toNative()));
+    }
+
+    /**
+     * Attempts to spawn a pedestrian, returning {@code null} when the
+     * server refuses the spawn.
+     *
+     * @param blueprint walker blueprint.
+     * @param transform initial transform.
+     * @return the new {@link Walker}, or {@code null} if the server
+     *         rejected the spawn.
+     * @throws CarlaException if the world is already closed.
+     */
+    public Walker trySpawnWalker(Blueprint blueprint, Transform transform) {
+        var actor = handle().TrySpawnActor(blueprint.handle(), transform.toNative());
+        return actor == null || actor.isNull() ? null : new Walker(actor);
     }
 
     /**
@@ -356,6 +442,7 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     @Override
     protected void release(CarlaNative.WorldHandle handle) {
-        CarlaNative.DeleteWorldHandle(handle);
+        handle.deallocate(false);              // disarm the JavaCPP deallocator, do not free
+        CarlaNative.DeleteWorldHandle(handle); // performs the single C++ delete
     }
 }

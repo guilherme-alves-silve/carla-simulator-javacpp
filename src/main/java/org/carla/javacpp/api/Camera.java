@@ -22,11 +22,18 @@ import org.carla.javacpp.binding.CarlaNative;
  */
 public final class Camera extends NativeHandle<CarlaNative.CameraSensorHandle> {
 
+    public static final long DEFAULT_POLL_IMAGE_TIMEOUT_MS = 250L;
+    private final long pollImageTimeoutMillis;
     private volatile boolean listening;
     private Thread listenerThread;
 
     Camera(CarlaNative.CameraSensorHandle handle) {
+        this(DEFAULT_POLL_IMAGE_TIMEOUT_MS, handle);
+    }
+
+    Camera(long pollImageTimeoutMillis, CarlaNative.CameraSensorHandle handle) {
         super(handle);
+        this.pollImageTimeoutMillis = pollImageTimeoutMillis;
     }
 
     /**
@@ -37,6 +44,10 @@ public final class Camera extends NativeHandle<CarlaNative.CameraSensorHandle> {
      */
     public long getId() {
         return handle().GetId();
+    }
+
+    public long getPollImageTimeoutMillis() {
+        return pollImageTimeoutMillis;
     }
 
     /**
@@ -152,8 +163,8 @@ public final class Camera extends NativeHandle<CarlaNative.CameraSensorHandle> {
     }
 
     private void runListener(CameraImageListener listener) {
-        while (listening && !isClosed()) {
-            var image = pollImage(250);
+        while (listening && isOpen()) {
+            var image = pollImage(pollImageTimeoutMillis);
             if (image != null) {
                 listener.onImage(image);
             }

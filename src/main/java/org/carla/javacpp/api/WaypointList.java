@@ -19,7 +19,7 @@ import org.carla.javacpp.binding.CarlaNative;
  */
 public final class WaypointList extends AbstractList<Waypoint> implements AutoCloseable {
 
-    private final CarlaNative.WaypointListHandle handle;
+    private CarlaNative.WaypointListHandle handle;
 
     WaypointList(CarlaNative.WaypointListHandle handle) {
         if (handle == null || handle.isNull()) {
@@ -58,6 +58,10 @@ public final class WaypointList extends AbstractList<Waypoint> implements AutoCl
      */
     @Override
     public void close() {
-        CarlaNative.DeleteWaypointListHandle(handle);
+        if (handle != null) {
+            handle.deallocate(false);                     // disarm the JavaCPP deallocator, do not free
+            CarlaNative.DeleteWaypointListHandle(handle); // performs the single C++ delete
+            handle = null;
+        }
     }
 }

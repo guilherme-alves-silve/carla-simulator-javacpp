@@ -28,6 +28,7 @@
 #include <carla/client/Map.h>
 #include <carla/client/Sensor.h>
 #include <carla/client/Vehicle.h>
+#include <carla/client/Walker.h>
 #include <carla/client/Waypoint.h>
 #include <carla/client/World.h>
 #include <carla/geom/Location.h>
@@ -36,6 +37,7 @@
 #include <carla/rpc/ActorId.h>
 #include <carla/rpc/EpisodeSettings.h>
 #include <carla/rpc/VehicleControl.h>
+#include <carla/rpc/WalkerControl.h>
 #include <carla/rpc/WeatherParameters.h>
 #include <carla/sensor/SensorData.h>
 #include <carla/sensor/data/CollisionEvent.h>
@@ -160,6 +162,10 @@ WorldHandle *ClientHandle::GetWorld() const {
   return new WorldHandle(client_->GetWorld());
 }
 
+WorldHandle *ClientHandle::LoadWorld(const std::string &map_name) const {
+  return new WorldHandle(client_->LoadWorld(map_name));
+}
+
 std::string ClientHandle::StartRecorder(const std::string &name, bool additional_data) const {
   return client_->StartRecorder(name, additional_data);
 }
@@ -273,6 +279,26 @@ void WorldHandle::SetWeather(const WeatherParametersValue &weather) const {
   world_->SetWeather(ToCarlaWeather(weather));
 }
 
+  RandomLocationValue WorldHandle::GetRandomLocationFromNavigation() const {
+  RandomLocationValue value{};
+  const auto location = world_->GetRandomLocationFromNavigation();
+  if (location) {
+    value.found = true;
+    value.x = location->x;
+    value.y = location->y;
+    value.z = location->z;
+  }
+  return value;
+}
+
+void WorldHandle::SetPedestriansCrossFactor(float percentage) const {
+  world_->SetPedestriansCrossFactor(percentage);
+}
+
+void WorldHandle::SetPedestriansSeed(uint32_t seed) const {
+  world_->SetPedestriansSeed(seed);
+}
+
 ActorHandle *WorldHandle::SpawnActor(const BlueprintHandle &blueprint,
                                      const TransformValue &transform) const {
   auto actor = world_->SpawnActor(blueprint.Get(), ToCarlaTransform(transform));
@@ -372,6 +398,10 @@ WaypointListHandle *MapHandle::GenerateWaypoints(double distance) const {
   return new WaypointListHandle(map_->GenerateWaypoints(distance));
 }
 
+TopologyHandle *MapHandle::GetTopology() const {
+  return new TopologyHandle(map_->GetTopology());
+}
+
 WaypointHandle::WaypointHandle(carla::SharedPtr<carla::client::Waypoint> waypoint)
     : waypoint_(std::move(waypoint)) {}
 
@@ -449,6 +479,31 @@ WaypointHandle *WaypointListHandle::Get(size_t index) const {
   return new WaypointHandle(waypoints_[index]);
 }
 
+TopologyHandle::TopologyHandle(
+    std::vector<std::pair<carla::SharedPtr<carla::client::Waypoint>,
+                          carla::SharedPtr<carla::client::Waypoint>>> topology)
+    : topology_(std::move(topology)) {}
+
+TopologyHandle::~TopologyHandle() = default;
+
+size_t TopologyHandle::Size() const {
+  return topology_.size();
+}
+
+WaypointHandle *TopologyHandle::GetPrevious(size_t index) const {
+  if (index >= topology_.size()) {
+    return nullptr;
+  }
+  return new WaypointHandle(topology_[index].first);
+}
+
+WaypointHandle *TopologyHandle::GetNext(size_t index) const {
+  if (index >= topology_.size()) {
+    return nullptr;
+  }
+  return new WaypointHandle(topology_[index].second);
+}
+
 BlueprintHandle::BlueprintHandle(carla::client::ActorBlueprint blueprint)
     : blueprint_(std::make_unique<carla::client::ActorBlueprint>(std::move(blueprint))) {}
 
@@ -472,10 +527,11 @@ BlueprintLibraryHandle::BlueprintLibraryHandle(carla::SharedPtr<carla::client::B
 BlueprintLibraryHandle::~BlueprintLibraryHandle() = default;
 
 BlueprintListHandle *BlueprintLibraryHandle::Filter(const std::string &pattern) const {
-  std::vector<BlueprintHandle *> blueprints;
+  std::vector<carla::client::ActorBlueprint> blueprints;
   auto filtered = library_->Filter(pattern);
+  blueprints.reserve(filtered->size());
   for (const auto &blueprint : *filtered) {
-    blueprints.push_back(new BlueprintHandle(blueprint));
+    blueprints.push_back(blueprint);
   }
   return new BlueprintListHandle(std::move(blueprints));
 }
@@ -488,9 +544,12 @@ BlueprintHandle *BlueprintLibraryHandle::Find(const std::string &id) const {
   return new BlueprintHandle(*blueprint);
 }
 
-BlueprintListHandle::BlueprintListHandle(std::vector<BlueprintHandle *> blueprints)
+BlueprintListHandle::BlueprintListHandle(std::vector<carla::client::ActorBlueprint> blueprints)
     : blueprints_(std::move(blueprints)) {}
 
+// The list owns copies of the blueprints, never the handles it hands out:
+// Get() returns a fresh handle, so the caller can delete it without the
+// list touching the same block.
 BlueprintListHandle::~BlueprintListHandle() = default;
 
 size_t BlueprintListHandle::Size() const {
@@ -501,7 +560,7 @@ BlueprintHandle *BlueprintListHandle::Get(size_t index) const {
   if (index >= blueprints_.size()) {
     throw std::out_of_range("blueprint index out of range");
   }
-  return blueprints_[index];
+  return new BlueprintHandle(blueprints_[index]);
 }
 
 ActorHandle::ActorHandle(carla::SharedPtr<carla::client::Actor> actor)
@@ -550,6 +609,65 @@ void ActorHandle::ApplyVehicleControl(float throttle,
   control.hand_brake = hand_brake;
   control.reverse = reverse;
   vehicle->ApplyControl(control);
+}
+
+void ActorHandle::ApplyWalkerControl(float direction_x,
+                                     float direction_y,
+                                     float direction_z,
+                                     float speed,
+                                     bool jump) {
+  auto walker = boost::dynamic_pointer_cast<carla::client::Walker>(actor_);
+  if (!walker) {
+    throw std::runtime_error("actor is not a CARLA walker");
+  }
+
+  carla::rpc::WalkerControl control;
+  control.direction.x = direction_x;
+  control.direction.y = direction_y;
+  control.direction.z = direction_z;
+  control.speed = speed;
+  control.jump = jump;
+  walker->ApplyControl(control);
+}
+
+float ActorHandle::GetWalkerControlDirectionX() const {
+  auto walker = boost::dynamic_pointer_cast<carla::client::Walker>(actor_);
+  if (!walker) {
+    throw std::runtime_error("actor is not a CARLA walker");
+  }
+  return walker->GetWalkerControl().direction.x;
+}
+
+float ActorHandle::GetWalkerControlDirectionY() const {
+  auto walker = boost::dynamic_pointer_cast<carla::client::Walker>(actor_);
+  if (!walker) {
+    throw std::runtime_error("actor is not a CARLA walker");
+  }
+  return walker->GetWalkerControl().direction.y;
+}
+
+float ActorHandle::GetWalkerControlDirectionZ() const {
+  auto walker = boost::dynamic_pointer_cast<carla::client::Walker>(actor_);
+  if (!walker) {
+    throw std::runtime_error("actor is not a CARLA walker");
+  }
+  return walker->GetWalkerControl().direction.z;
+}
+
+float ActorHandle::GetWalkerControlSpeed() const {
+  auto walker = boost::dynamic_pointer_cast<carla::client::Walker>(actor_);
+  if (!walker) {
+    throw std::runtime_error("actor is not a CARLA walker");
+  }
+  return walker->GetWalkerControl().speed;
+}
+
+bool ActorHandle::GetWalkerControlJump() const {
+  auto walker = boost::dynamic_pointer_cast<carla::client::Walker>(actor_);
+  if (!walker) {
+    throw std::runtime_error("actor is not a CARLA walker");
+  }
+  return walker->GetWalkerControl().jump;
 }
 
 const carla::SharedPtr<carla::client::Actor> &ActorHandle::Get() const {
@@ -940,6 +1058,10 @@ void DeleteWaypointHandle(WaypointHandle *handle) {
 }
 
 void DeleteWaypointListHandle(WaypointListHandle *handle) {
+  delete handle;
+}
+
+void DeleteTopologyHandle(TopologyHandle *handle) {
   delete handle;
 }
 

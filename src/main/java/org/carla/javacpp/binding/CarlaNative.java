@@ -174,6 +174,32 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     @NoOffset
+    public static class RandomLocationValue extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public RandomLocationValue() {
+            allocate();
+        }
+
+        private native void allocate();
+
+        public native boolean found();
+        public native RandomLocationValue found(boolean value);
+
+        public native double x();
+        public native RandomLocationValue x(double value);
+
+        public native double y();
+        public native RandomLocationValue y(double value);
+
+        public native double z();
+        public native RandomLocationValue z(double value);
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
     public static class WeatherParametersValue extends Pointer {
         static {
             CarlaNative.load();
@@ -245,6 +271,8 @@ public final class CarlaNative {
 
         public native WorldHandle GetWorld();
 
+        public native WorldHandle LoadWorld(@StdString String mapName);
+
         public native @StdString String StartRecorder(@StdString String name, boolean additionalData);
 
         public native void StopRecorder();
@@ -304,6 +332,13 @@ public final class CarlaNative {
 
         public native void SetWeather(@ByRef WeatherParametersValue weather);
 
+        @ByVal
+        public native RandomLocationValue GetRandomLocationFromNavigation();
+
+        public native void SetPedestriansCrossFactor(float percentage);
+
+        public native void SetPedestriansSeed(@Cast("uint32_t") long seed);
+
         public native ActorHandle SpawnActor(@ByRef BlueprintHandle blueprint, @ByRef TransformValue transform);
 
         public native ActorHandle TrySpawnActor(@ByRef BlueprintHandle blueprint, @ByRef TransformValue transform);
@@ -342,6 +377,22 @@ public final class CarlaNative {
         public native WaypointHandle GetWaypoint(@ByRef LocationValue location, boolean projectToRoad);
 
         public native WaypointListHandle GenerateWaypoints(double distance);
+
+        public native TopologyHandle GetTopology();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class TopologyHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long Size();
+
+        public native WaypointHandle GetPrevious(long index);
+
+        public native WaypointHandle GetNext(long index);
     }
 
     @Namespace("carlajava")
@@ -449,6 +500,23 @@ public final class CarlaNative {
             float brake,
             boolean handBrake,
             boolean reverse);
+
+        public native void ApplyWalkerControl(
+            float directionX,
+            float directionY,
+            float directionZ,
+            float speed,
+            boolean jump);
+
+        public native float GetWalkerControlDirectionX();
+
+        public native float GetWalkerControlDirectionY();
+
+        public native float GetWalkerControlDirectionZ();
+
+        public native float GetWalkerControlSpeed();
+
+        public native boolean GetWalkerControlJump();
     }
 
     @Namespace("carlajava")
@@ -600,6 +668,9 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     public static native void DeleteWaypointListHandle(WaypointListHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteTopologyHandle(TopologyHandle handle);
 
     @Namespace("carlajava")
     public static native void DeleteBlueprintLibraryHandle(BlueprintLibraryHandle handle);

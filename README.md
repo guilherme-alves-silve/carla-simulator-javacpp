@@ -637,7 +637,7 @@ Publish Component:
 
 Description:
 ```text
-CARLA Simulator integrated using JavaCPP. Version 0.2.0 — Java binding and Java facade for the CARLA C++ client SDK.
+CARLA Simulator integrated using JavaCPP. Version 0.3.0 - Java binding and Java facade for the CARLA C++ client SDK.
 Links:
 - https://carla.org/
 - https://github.com/bytedeco/javacpp

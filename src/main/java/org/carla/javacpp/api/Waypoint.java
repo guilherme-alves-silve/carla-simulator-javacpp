@@ -194,6 +194,7 @@ public final class Waypoint extends NativeHandle<CarlaNative.WaypointHandle> {
      */
     @Override
     protected void release(CarlaNative.WaypointHandle handle) {
-        CarlaNative.DeleteWaypointHandle(handle);
+        handle.deallocate(false);                 // disarm the JavaCPP deallocator, do not free
+        CarlaNative.DeleteWaypointHandle(handle); // performs the single C++ delete
     }
 }

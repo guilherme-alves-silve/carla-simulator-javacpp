@@ -94,6 +94,24 @@ public final class Map extends NativeHandle<CarlaNative.MapHandle> {
     }
 
     /**
+     * Returns the topology of the road network.
+     *
+     * <p>The topology is the list of consecutive waypoint pairs of
+     * every road segment of the map. It is the data a route planner
+     * needs to build its graph, and it comes in a single round trip
+     * to the server.</p>
+     *
+     * <p>The returned topology owns the waypoints it exposes: close
+     * it when the route is planned.</p>
+     *
+     * @return a new {@link Topology}.
+     * @throws CarlaException if the map is already closed.
+     */
+    public Topology getTopology() {
+        return new Topology(handle().GetTopology());
+    }
+
+    /**
      * Releases the underlying native map handle.
      *
      * <p>Called automatically by {@link #close()}; user code should
@@ -103,6 +121,7 @@ public final class Map extends NativeHandle<CarlaNative.MapHandle> {
      */
     @Override
     protected void release(CarlaNative.MapHandle handle) {
-        CarlaNative.DeleteMapHandle(handle);
+        handle.deallocate(false);            // disarm the JavaCPP deallocator, do not free
+        CarlaNative.DeleteMapHandle(handle); // performs the single C++ delete
     }
 }

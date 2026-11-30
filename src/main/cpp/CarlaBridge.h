@@ -43,6 +43,7 @@ namespace carla {
         class Client;
         class Map;
         class Sensor;
+        class Walker;
         class Waypoint;
         class World;
     } // namespace client
@@ -94,6 +95,20 @@ struct WorldSettingsValue {
   bool no_rendering_mode;       ///< Skip rendering on the server.
   bool has_fixed_delta_seconds; ///< Whether @ref fixed_delta_seconds is meaningful.
   double fixed_delta_seconds;   ///< Optional fixed delta in seconds.
+};
+
+/**
+ * @brief Plain-old-data result of a random navigation query.
+ *
+ * The CARLA client API returns a `boost::optional<geom::Location>`
+ * for the pedestrian navigation mesh; this structure carries the
+ * same information across the JNI boundary without the optional.
+ */
+struct RandomLocationValue {
+  bool found;    ///< Whether the navigation mesh produced a location.
+  double x;      ///< Forward distance of the location, in meters.
+  double y;      ///< Right distance of the location, in meters.
+  double z;      ///< Up distance of the location, in meters.
 };
 
 /**
@@ -152,6 +167,20 @@ public:
    *         `DeleteWorldHandle`.
    */
   class WorldHandle *GetWorld() const;
+
+  /**
+   * @brief Loads a map on the server and returns the new world.
+   *
+   * The call blocks until the server has loaded the map and the
+   * episode has been restarted. Every actor of the previous episode
+   * is destroyed.
+   *
+   * @param map_name short name of the map (for example
+   *                 `"Town02_Opt"`), not the full OpenDRIVE path.
+   * @return a heap-allocated `WorldHandle` owned by the caller.
+   * @throws std::runtime_error if the server does not know the map.
+   */
+  class WorldHandle *LoadWorld(const std::string &map_name) const;
 
   /**
    * @brief Starts a server-side recording.
@@ -296,6 +325,31 @@ public:
 
   /// Replaces the current weather with the given parameters.
   void SetWeather(const WeatherParametersValue &weather) const;
+  /**
+   * @brief Returns a random location on the pedestrian navigation
+   *        mesh.
+   *
+   * @return the location, with `found` set to `false` when the
+   *         navigation mesh has no usable point.
+   */
+  RandomLocationValue GetRandomLocationFromNavigation() const;
+
+  /**
+   * @brief Sets how often pedestrians are allowed to cross the road.
+   *
+   * @param percentage probability in `[0, 1]`: `0.0` means no
+   *                    pedestrian crosses the road, `1.0` means
+   *                    every pedestrian crosses when needed.
+   */
+  void SetPedestriansCrossFactor(float percentage) const;
+
+  /**
+   * @brief Seeds the random number generator of the pedestrians
+   *        module.
+   *
+   * @param seed the seed; the same seed produces the same traffic.
+   */
+  void SetPedestriansSeed(uint32_t seed) const;
 
   /**
    * @brief Spawns an actor from a blueprint at a transform.
@@ -394,6 +448,18 @@ public:
    */
   class WaypointListHandle *GenerateWaypoints(double distance) const;
 
+  /**
+   * @brief Returns the topology of the road network.
+   *
+   * The topology is the list of consecutive waypoint pairs of every
+   * road segment of the map: each pair is the (previous, next)
+   * waypoint of a lane. It is the data a route planner needs to
+   * build its graph with a single round trip.
+   *
+   * @return a heap-allocated `TopologyHandle` owned by the caller.
+   */
+  class TopologyHandle *GetTopology() const;
+
 private:
   carla::SharedPtr<carla::client::Map> map_;
 };
@@ -472,6 +538,44 @@ private:
 };
 
 /**
+ * @brief Owning handle to the topology of a road network.
+ *
+ * The topology is the list of consecutive waypoint pairs of every
+ * road segment of the map. It is the data a route planner needs to
+ * build its graph with a single round trip.
+ */
+class TopologyHandle {
+public:
+  explicit TopologyHandle(
+      std::vector<std::pair<carla::SharedPtr<carla::client::Waypoint>,
+                            carla::SharedPtr<carla::client::Waypoint>>> topology);
+  ~TopologyHandle();
+
+  /// @return the number of waypoint pairs in the topology.
+  size_t Size() const;
+
+  /**
+   * @brief Returns the waypoint that comes before the one at @p index.
+   *
+   * @return a heap-allocated `WaypointHandle` owned by the caller,
+   *         or `nullptr` if the index is out of range.
+   */
+  class WaypointHandle *GetPrevious(size_t index) const;
+
+  /**
+   * @brief Returns the waypoint that comes after the one at @p index.
+   *
+   * @return a heap-allocated `WaypointHandle` owned by the caller,
+   *         or `nullptr` if the index is out of range.
+   */
+  class WaypointHandle *GetNext(size_t index) const;
+
+private:
+  std::vector<std::pair<carla::SharedPtr<carla::client::Waypoint>,
+                        carla::SharedPtr<carla::client::Waypoint>>> topology_;
+};
+
+/**
  * @brief Owning handle to a `carla::client::ActorBlueprint`.
  */
 class BlueprintHandle {
@@ -529,21 +633,31 @@ private:
 };
 
 /**
- * @brief Owning handle to a list of blueprint handles.
+ * @brief Owning handle to a list of blueprints.
+ *
+ * The list owns a copy of every blueprint, and every call to `Get()`
+ * hands out its own `BlueprintHandle`: the caller owns that handle and
+ * must delete it exactly once, with `DeleteBlueprintHandle`. The list
+ * itself never shares a handle with the caller.
  */
 class BlueprintListHandle {
 public:
-  explicit BlueprintListHandle(std::vector<BlueprintHandle *> blueprints);
+  explicit BlueprintListHandle(std::vector<carla::client::ActorBlueprint> blueprints);
   ~BlueprintListHandle();
 
   /// @return the number of blueprints in the list.
   size_t Size() const;
 
-  /// @return a borrowed reference to the blueprint at @p index.
+  /**
+   * @brief Returns a handle to the blueprint at @p index.
+   *
+   * @return a heap-allocated `BlueprintHandle` owned by the caller.
+   * @throws std::out_of_range if @p index is out of range.
+   */
   BlueprintHandle *Get(size_t index) const;
 
 private:
-  std::vector<BlueprintHandle *> blueprints_;
+  std::vector<carla::client::ActorBlueprint> blueprints_;
 };
 
 /**
@@ -570,6 +684,33 @@ public:
                            float brake,
                            bool hand_brake,
                            bool reverse);
+
+  /**
+   * @brief Applies a walker control command.
+   *
+   * @param direction_x direction of the walk, in the x axis.
+   * @param direction_y direction of the walk, in the y axis.
+   * @param direction_z direction of the walk, in the z axis.
+   * @param speed      walking speed, in m/s.
+   * @param jump       whether the walker jumps.
+   * @throws std::runtime_error if the actor is not a CARLA walker.
+   */
+  void ApplyWalkerControl(float direction_x,
+                          float direction_y,
+                          float direction_z,
+                          float speed,
+                          bool jump);
+
+  /// @return the x component of the last walker control direction.
+  float GetWalkerControlDirectionX() const;
+  /// @return the y component of the last walker control direction.
+  float GetWalkerControlDirectionY() const;
+  /// @return the z component of the last walker control direction.
+  float GetWalkerControlDirectionZ() const;
+  /// @return the speed of the last walker control command.
+  float GetWalkerControlSpeed() const;
+  /// @return whether the last walker control command was a jump.
+  bool GetWalkerControlJump() const;
   /// @return a const reference to the underlying CARLA actor.
   const carla::SharedPtr<carla::client::Actor> &Get() const;
 
@@ -877,6 +1018,7 @@ void DeleteWorldHandle(WorldHandle *handle);
 void DeleteMapHandle(MapHandle *handle);
 void DeleteWaypointHandle(WaypointHandle *handle);
 void DeleteWaypointListHandle(WaypointListHandle *handle);
+void DeleteTopologyHandle(TopologyHandle *handle);
 void DeleteBlueprintLibraryHandle(BlueprintLibraryHandle *handle);
 void DeleteBlueprintListHandle(BlueprintListHandle *handle);
 void DeleteBlueprintHandle(BlueprintHandle *handle);

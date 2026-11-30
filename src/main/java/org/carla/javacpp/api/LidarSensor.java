@@ -71,7 +71,8 @@ public final class LidarSensor extends NativeHandle<CarlaNative.LidarSensorHandl
                 measurement.GetChannelCount(),
                 points);
         } finally {
-            CarlaNative.DeleteLidarMeasurementHandle(measurement);
+            measurement.deallocate(false);                         // disarm the JavaCPP deallocator, do not free
+            CarlaNative.DeleteLidarMeasurementHandle(measurement); // performs the single C++ delete
         }
     }
 
@@ -144,11 +145,12 @@ public final class LidarSensor extends NativeHandle<CarlaNative.LidarSensorHandl
     @Override
     protected void release(CarlaNative.LidarSensorHandle handle) {
         stop();
-        CarlaNative.DeleteLidarSensorHandle(handle);
+        handle.deallocate(false);                    // disarm the JavaCPP deallocator, do not free
+        CarlaNative.DeleteLidarSensorHandle(handle); // performs the single C++ delete
     }
 
     private void runListener(LidarMeasurementListener listener) {
-        while (listening && !isClosed()) {
+        while (listening && isOpen()) {
             var measurement = pollMeasurement(250);
             if (measurement != null) {
                 listener.onMeasurement(measurement);
