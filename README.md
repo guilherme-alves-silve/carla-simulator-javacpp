@@ -317,7 +317,7 @@ above:
 
 ## Prerequisites to build from source
 
-- JDK 17+; this workspace uses `tools\jdk-17`
+- JDK 17+ (the build scripts auto-detect the first JDK 17 in `~/.jdks` when `JAVA_HOME` is not set)
 - Maven 3.9+
 - Visual Studio Build Tools x64 on Windows
 - local `carla-sdk` with `include/` and `lib/`
@@ -606,7 +606,7 @@ requires explicit profiles.
 
 | Command | What runs | Prerequisites |
 |---|---|---|
-| `mvn test` | Pure Java unit tests (12 tests) — value object field access, builder semantics, validation, exception types, and the parts of the API that do not call into `CarlaNative` | None |
+| `mvn test` | Pure Java unit tests (60 tests) — value object field access, builder semantics, validation, exception types, and the parts of the API that do not call into `CarlaNative` | None |
 | `mvn -Pnative -Pintegration-tests verify` | All unit tests + native-bridge round-trip tests (`ValueTypesIT`, `WorldSettingsIT`, `WeatherParametersIT`) + CARLA integration tests (`CarlaConnectionIT`, `CarlaSpawnSensorIT`) | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR`; CARLA simulator running on `localhost:2000` |
 | `mvn -Pnative test` | All unit tests + native-bridge round-trip tests (no CARLA tests) | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR` |
 | `mvn -Pintegration-tests verify` | All unit tests + CARLA integration tests (no native marshalling tests, so the `.dll` is never built) | CARLA simulator running on `localhost:2000` |
