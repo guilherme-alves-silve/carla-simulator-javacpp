@@ -1,0 +1,85 @@
+#MD # Notebook 04 — The `getLocation()` anomaly + a hand written pure RL loop
+
+Two things: (1) why `getLocation()` returns (0,0,0) right after the spawn; (2) run the pure RL loop by hand, with the real reward of the project.
+
+This notebook needs the **java-rl-dqn-to-rainbow** project on the classpath: the action space and the reward function come from it.
+%%%
+var client = new org.carla.javacpp.api.Client("localhost", 2000);
+client.setTimeout(java.time.Duration.ofSeconds(60));
+var world = client.getWorld();
+// Reload the map: earlier runs may have left orphan actors blocking the spawns
+System.out.println("actors before loadWorld = " + world.getActors().size());
+client.loadWorld("Town02_Opt");
+world = client.getWorld();
+System.out.println("actors after loadWorld = " + world.getActors().size());
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+var spawns = world.getSpawnPoints();
+var sp = spawns.get(0);
+System.out.println("requested transform = " + sp.location());
+%%%
+// Vehicle: is the transform propagated by the server?
+var bpv = world.getBlueprintLibrary().find("vehicle.nissan.patrol");
+var veh = world.trySpawnVehicle(bpv, sp);
+System.out.println("getLocation()  (no tick) = " + veh.getLocation());
+System.out.println("getTransform() (no tick) = " + veh.getTransform().location());
+world.tick();
+System.out.println("getLocation()  (1 tick)   = " + veh.getLocation());
+System.out.println("getRotation()  (1 tick)   = " + veh.getTransform().rotation());
+%%%
+// Walker: the same test (the walker read (0,0,0) in notebook 03)
+var walkerLocation = world.getRandomLocationFromNavigation().orElseThrow();
+var bpw = world.getBlueprintLibrary().find("walker.pedestrian.0001");
+var walk = world.trySpawnWalker(bpw, new org.carla.javacpp.api.Transform(walkerLocation, new org.carla.javacpp.api.Rotation(0.0, 0.0, 0.0)));
+if (walk == null) {
+  System.out.println("walker NOT spawned at " + walkerLocation);
+} else {
+  System.out.println("walker spawned at " + walkerLocation);
+  System.out.println("walker getLocation() (no tick) = " + walk.getLocation());
+  world.tick();
+  System.out.println("walker getLocation() (1 tick)   = " + walk.getLocation());
+  System.out.println("walker getTransform() (1 tick)   = " + walk.getTransform().location());
+}
+%%%
+// The pure RL action space: 13 steerings x 5 accelerations = 65
+var cfg = br.com.guialves.rflr.execs.carla.CarlaEnvConfig.defaults();
+System.out.println("number of actions = " + cfg.numberOfActions());
+for (int i : new int[] { 0, 1, 12, 13, 32, 64 }) {
+  System.out.println(String.format(java.util.Locale.ROOT, "action %2d -> steer %+.2f | accel %+.2f", i, cfg.steerOf(i), cfg.accelerationOf(i)));
+}
+%%%
+// The pure RL loop, written by hand: no PID, only steering + acceleration
+var map = world.getMap();
+var location = veh.getLocation();
+var wp0 = map.getWaypoint(location, true);
+var wpLocation = wp0.getTransform().location();
+var wpYaw = wp0.getTransform().rotation().yaw();
+wp0.close();
+System.out.println("projected waypoint = " + wpLocation + " yaw=" + wpYaw);
+%%%
+// Loop: 60 steps. CAREFUL with the encoding: index = steer*5 + accel
+// 32 -> steer 0.0 + accel 0.0 (COASTING, it does not accelerate!); 34 -> steer 0.0 + accel 1.0
+double totalReward = 0.0;
+for (int step = 1; step <= 60; step++) {
+  var action = 34; // steer 0.0, accel 1.0 (full throttle)
+  var steer = cfg.steerOf(action);
+  var accel = cfg.accelerationOf(action);
+  var throttle = Math.max(accel, 0.0);
+  var brake = Math.max(-accel, 0.0);
+  veh.applyControl(new org.carla.javacpp.api.VehicleControl().throttle((float) throttle).steer((float) steer).brake((float) brake));
+  world.tick();
+  if (step % 10 == 0) {
+    var v = veh.getLocation();
+    var wpx = map.getWaypoint(v, true);
+    var wl = wpx.getTransform().location();
+    var wyaw = wpx.getTransform().rotation().yaw();
+    wpx.close();
+    var vyaw = veh.getTransform().rotation().yaw();
+    var comps = br.com.guialves.rflr.execs.carla.CarlaRewardFunction.compute(v.x(), v.y(), vyaw, wl.x(), wl.y(), wyaw, false, 0.5);
+    var r = comps.reward(cfg.lambdaCosYaw(), cfg.lambdaDistance(), cfg.lambdaCollision(), cfg.lambdaProgress());
+    totalReward += r;
+    System.out.println(String.format(java.util.Locale.ROOT, "step %2d | action=%d steer=%+.2f accel=%+.2f | pos=(%.1f, %.1f) | dist=%.2f cosYaw=%.3f | reward=%.3f", step, action, steer, accel, v.x(), v.y(), comps.distance(), comps.cosYawDiff(), r));
+  }
+}
+System.out.println(String.format(java.util.Locale.ROOT, "accumulated reward = %.3f", totalReward));
+veh.destroy();
+if (walk != null) { walk.destroy(); }

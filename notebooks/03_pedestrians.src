@@ -1,0 +1,61 @@
+#MD # Notebook 03 — Pedestrians (walkers), the other gap of the library
+
+Goal: spawn pedestrians, make them walk and read the control back — all in Java, through the kernel.
+%%%
+var client = new org.carla.javacpp.api.Client("localhost", 2000);
+client.setTimeout(java.time.Duration.ofSeconds(60));
+var world = client.getWorld();
+// Synchronous mode: every tick is a deterministic step
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(0.05));
+// Seed and crossing probability (new methods)
+world.setPedestriansCrossFactor(0.6f);
+world.setPedestriansSeed(2026);
+System.out.println("world ready: " + world.getMapName());
+%%%
+// Random location over the navigation mesh (new method)
+var location = world.getRandomLocationFromNavigation();
+System.out.println("navigation location = " + location);
+%%%
+// Spawn the walker
+var bp = world.getBlueprintLibrary().find("walker.pedestrian.0001");
+var spawnLocation = location.orElseThrow();
+var yaw = Math.atan2(0.0, 1.0); // facing the +Y axis of the world
+var spawnTransform = new org.carla.javacpp.api.Transform(spawnLocation, new org.carla.javacpp.api.Rotation(0.0, yaw, 0.0));
+var walker = world.trySpawnWalker(bp, spawnTransform);
+System.out.println("walker id=" + walker.getId() + " type=" + walker.getTypeId());
+System.out.println("initial location = " + walker.getLocation());
+%%%
+// Make it walk: the direction (1,0,0) is relative to the orientation of the walker
+walker.applyControl(org.carla.javacpp.api.WalkerControl.forward(1.5f));
+var before = walker.getLocation();
+for (int i = 0; i < 40; i++) { world.tick(); }
+var after = walker.getLocation();
+System.out.println("before = " + before);
+System.out.println("after  = " + after);
+System.out.println(String.format(java.util.Locale.ROOT, "walked %.2f m in 40 ticks (2.0 s of simulation)", Math.hypot(after.x() - before.x(), after.y() - before.y())));
+%%%
+// The control read back from the server (new getter in the C++ bridge)
+var ctrl = walker.getWalkerControl();
+System.out.println("control = " + ctrl);
+System.out.println(String.format(java.util.Locale.ROOT, "dir=(%.2f, %.2f, %.2f) speed=%.2f jump=%s", ctrl.directionX(), ctrl.directionY(), ctrl.directionZ(), ctrl.speed(), ctrl.jump()));
+%%%
+// The AI controller: the agent that walks the pedestrian by itself.
+// It has to be created with the walker it drives as its parent, otherwise
+// the server refuses to start it ("not attached to walker").
+var controllerBp = world.getBlueprintLibrary().find("controller.ai.walker");
+try (var controller = world.trySpawnWalkerController(controllerBp, spawnTransform, walker)) {
+  System.out.println("controller id=" + controller.getId() + " type=" + controller.getTypeId());
+  System.out.println("drives walker  -> " + controller.getWalker().getId());
+  // The speed and the target only work after start(): the walker joins the
+  // navigation mesh when the controller starts.
+  controller.start();
+  controller.setMaxSpeed(1.4f);
+  controller.goToLocation(world.getRandomLocationFromNavigation().orElseThrow());
+  for (int i = 0; i < 60; i++) { world.tick(); }
+  System.out.println("walked by AI   = " + walker.getLocation());
+  controller.destroy();
+}
+%%%
+// Cleanup
+walker.destroy();
+System.out.println("alive actors = " + world.getActors().size());

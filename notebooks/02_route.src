@@ -1,0 +1,63 @@
+#MD # Notebook 02 — Topology and A\* route (the Python planner ported to Java)
+
+Goal: show, in the Java kernel, that the map topology and the A\* work against the real CARLA.
+%%%
+var client = new org.carla.javacpp.api.Client("localhost", 2000);
+client.setTimeout(java.time.Duration.ofSeconds(60));
+var world = client.getWorld();
+System.out.println("map = " + world.getMapName());
+%%%
+// Topology: a single RPC returns the whole topology of the map
+var topology = world.getMap().getTopology();
+System.out.println("topology segments = " + topology.size());
+var firstSegment = topology.segments().get(0);
+System.out.println("seg0: " + firstSegment);
+System.out.println("seg0 previous -> road=" + firstSegment.previous().getRoadId() + " lane=" + firstSegment.previous().getLaneId());
+System.out.println("seg0 next     -> road=" + firstSegment.next().getRoadId() + " lane=" + firstSegment.next().getLaneId());
+%%%
+// Pick two far apart spawn points (a route with maneuvers)
+var spawns = world.getSpawnPoints();
+var bestA = 0;
+var bestB = 0;
+var bestDist = -1.0;
+for (int i = 0; i < spawns.size(); i++) {
+  for (int j = i + 1; j < spawns.size(); j++) {
+    var a = spawns.get(i).location();
+    var b = spawns.get(j).location();
+    var d = Math.hypot(a.x() - b.x(), a.y() - b.y());
+    if (d > bestDist) { bestDist = d; bestA = i; bestB = j; }
+  }
+}
+var start = spawns.get(bestA).location();
+var goal = spawns.get(bestB).location();
+System.out.println(String.format(java.util.Locale.ROOT, "spawn %d -> spawn %d | straight-line = %.1f m", bestA, bestB, bestDist));
+System.out.println("start = " + start);
+System.out.println("goal  = " + goal);
+%%%
+// The A* in pure Java: GlobalRoutePlanner (graph built on top of the topology)
+var planner = new org.carla.javacpp.agents.navigation.GlobalRoutePlanner(world.getMap());
+long t0 = System.nanoTime();
+var route = planner.traceRoute(start, goal);
+long t1 = System.nanoTime();
+System.out.println(String.format(java.util.Locale.ROOT, "A* -> %d points in %.1f ms", route.size(), (t1 - t0) / 1e6));
+%%%
+// The maneuvers of the route (plan classification)
+var maneuvers = new java.util.ArrayList<String>();
+for (var entry : route) {
+  var m = entry.roadOption();
+  if (maneuvers.isEmpty() || !maneuvers.get(maneuvers.size() - 1).equals(m.name())) {
+    maneuvers.add(m.name());
+  }
+}
+System.out.println("maneuvers = " + maneuvers);
+%%%
+// Length of the route, in meters
+double length = 0.0;
+for (int i = 1; i < route.size(); i++) {
+  var p = route.get(i - 1).waypoint().getTransform().location();
+  var q = route.get(i).waypoint().getTransform().location();
+  length += Math.hypot(p.x() - q.x(), p.y() - q.y());
+}
+System.out.println(String.format(java.util.Locale.ROOT, "length = %.1f m (straight line = %.1f m)", length, bestDist));
+planner.close();
+topology.close();

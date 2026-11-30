@@ -628,6 +628,25 @@ The examples live under `src/main/java/org/carla/javacpp/examples`, next to the 
 
 The copied CARLA examples are MIT-licensed. Keep their original copyright headers and see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the original source link and license text.
 
+## Notebooks
+
+The [notebooks](notebooks/README.md) are the executable documentation of the
+API: Java notebooks, running on the IJava kernel of Jupyter, that drive a
+real CARLA server and print what they get back.
+
+| Notebook | What it does |
+|---|---|
+| `01_discovery` | the library on the classpath, the server reached, the methods the binding adds |
+| `02_route` | the topology of the map in one round trip and the A\* route planner over it |
+| `03_pedestrians` | walking a pedestrian by hand and letting the AI controller walk it |
+| `04_location_anomaly_and_rl` | why `getLocation()` reads `(0,0,0)` right after a spawn, and a pure RL loop by hand |
+| `05_rl_environment` | the `CarlaEnv` of the **java-rl-dqn-to-rainbow** project inside the notebook |
+
+```powershell
+powershell -ExecutionPolicy Bypass -File notebooks\install-kernel.ps1
+jupyter lab --notebook-dir=notebooks
+```
+
 ## Tests
 
 The test suite is split in two layers along the same line as the
