@@ -949,7 +949,9 @@ public final class CarlaRoutePlanningAnimation {
             car.lineTo(-6.0, -5.0);
             car.closePath();
             AffineTransform transform = AffineTransform.getTranslateInstance(px, py);
-            transform.rotate(Math.toRadians(yaw));
+            // the screen y axis points down, the world one points up: the yaw of
+            // the vehicle is negated to keep the arrow on its heading
+            transform.rotate(Math.toRadians(-yaw));
             graphics.fill(transform.createTransformedShape(car));
             graphics.setColor(Color.WHITE);
             graphics.setStroke(new BasicStroke(1.0f));
