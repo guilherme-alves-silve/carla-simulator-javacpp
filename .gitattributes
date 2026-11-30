@@ -1,0 +1,14 @@
+# The shell scripts are executed on Linux and WSL: a CRLF line ending
+# breaks them with "bad interpreter: No such file or directory".
+*.sh text eol=lf
+
+# The PowerShell scripts are executed on Windows.
+*.ps1 text eol=crlf
+
+# Binary assets are never touched.
+*.jar binary
+*.dll binary
+*.so binary
+*.gif binary
+*.mp4 binary
+*.png binary
