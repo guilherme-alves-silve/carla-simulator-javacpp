@@ -8,6 +8,22 @@ CARLA Simulator Running in Java:
 
 ![CARLA Simulator Running in Java](docs/carla_simulator_demo_java.gif)
 
+Route planning with the 0.3.0 API: `Map.getTopology()` returns the road
+network in a single round trip and `GlobalRoutePlanner.traceRoute()` plans a
+route on it. The animation below is the live simulator — the vehicle drives
+the route the planner returned, the panel on the right shows the values of
+the API while it happens:
+
+![Route planning with GlobalRoutePlanner](docs/carla-route-planning.gif)
+
+The same run in 3D — the vehicle following the route the planner
+returned inside the simulator — and the lateral offset animation of the
+navigation API:
+
+- [Route planning in 3D (MP4)](docs/carla-route-planning-3d.mp4)
+- [Lateral offset, right turn (MP4)](docs/carla-lateral-offset-right-circle-640.mp4)
+- [Lateral offset, left turn (MP4)](docs/carla-lateral-offset-left-circle-640.mp4)
+
 ## Features
 
 - Java bindings for the CARLA C++ client API
@@ -170,6 +186,8 @@ JavaCPP is used to generate and compile the JNI glue for `CarlaNative`. This pro
 
 Implemented surface:
 
+### Connection and world
+
 - `Client(host, port)`
 - `Client.setTimeout(Duration)`
 - `Client.getWorld()`
@@ -178,39 +196,76 @@ Implemented surface:
 - `World.getBlueprintLibrary()`
 - `World.getActors()`
 - `World.getSpawnPoints()`
-- `World.spawnActor(...)`
-- `World.trySpawnActor(...)`
-- `World.spawnVehicle(...)`
-- `World.trySpawnVehicle(...)`
+- `World.getSettings()` / `World.applySettings(...)` / `World.tick()`
+- `World.getWeather()` / `World.setWeather(...)`
+- `World.spawnActor(...)` / `World.trySpawnActor(...)`
+- `World.spawnVehicle(...)` / `World.trySpawnVehicle(...)`
+- `World.spawnWalker(...)` / `World.trySpawnWalker(...)`
 - `World.spawnRgbCamera(...)`
 - `World.spawnCollisionSensor(...)`
 - `World.spawnLidar(...)`
-- `BlueprintLibrary.filter(pattern)`
+- `World.getRandomLocationFromNavigation()`
+- `World.setPedestriansCrossFactor(float)` / `World.setPedestriansSeed(int)`
+- `BlueprintLibrary.filter(pattern)` / `BlueprintLibrary.find(id)`
 - `Blueprint.setAttribute(key, value)`
-- `Actor.getId()`
-- `Actor.getTypeId()`
-- `Actor.getTransform()`
-- `Actor.getLocation()`
-- `Actor.destroy()`
-- `Map.getName()`
-- `Map.getWaypoint(Location)`
-- `Map.generateWaypoints(distance)`
-- `Waypoint.getId()`
-- `Waypoint.getRoadId()`
-- `Waypoint.getSectionId()`
-- `Waypoint.getLaneId()`
-- `Waypoint.getDistance()`
-- `Waypoint.getTransform()`
-- `Waypoint.isJunction()`
-- `Waypoint.getLaneWidth()`
-- `Waypoint.next(distance)`
-- `Waypoint.previous(distance)`
-- `Waypoint.getRight()`
-- `Waypoint.getLeft()`
-- `Vehicle.applyControl(VehicleControl)`
+- `Actor.getId()` / `Actor.getTypeId()` / `Actor.getTransform()` / `Actor.getLocation()` / `Actor.destroy()`
+- `Vehicle.applyControl(VehicleControl)` / `Vehicle.setAutopilot(boolean)`
+- `Walker.applyControl(WalkerControl)` / `Walker.getWalkerControl()`
+- `WalkerControl.forward(speed)` / `WalkerControl.forwardJumping(speed)`
 - `Camera.listen(...)` / `Camera.pollImage(...)`
 - `CollisionSensor.listen(...)` / `CollisionSensor.pollEvent(...)`
 - `LidarSensor.listen(...)` / `LidarSensor.pollMeasurement(...)`
+
+### Map, topology and waypoints
+
+- `Map.getName()`
+- `Map.getWaypoint(Location)` / `Map.getWaypoint(Location, projectToRoad)`
+- `Map.generateWaypoints(distance)`
+- `Map.getTopology()` — the whole road network in one round trip
+- `Topology.segments()` / `Topology.size()`
+- `Waypoint.getId()` / `Waypoint.getRoadId()` / `Waypoint.getSectionId()` / `Waypoint.getLaneId()` / `Waypoint.getDistance()`
+- `Waypoint.getTransform()` / `Waypoint.isJunction()` / `Waypoint.getLaneWidth()`
+- `Waypoint.next(distance)` / `Waypoint.previous(distance)`
+- `Waypoint.getRight()` / `Waypoint.getLeft()`
+
+### Route planning
+
+- `new GlobalRoutePlanner(map)` / `new GlobalRoutePlanner(map, samplingResolution)`
+- `GlobalRoutePlanner.traceRoute(origin, destination)` — the planned route, one
+  entry per step, with the maneuver of each step
+- `GlobalRoutePlanner.RouteEntry(waypoint, roadOption)`
+- `GlobalRoutePlanner.RoadOption` — `VOID`, `LEFT`, `RIGHT`, `STRAIGHT`,
+  `LANEFOLLOW`, `CHANGELANELEFT`, `CHANGELANERIGHT`
+- `GlobalRoutePlanner.getSamplingResolution()`
+- `RouteSearcher.aStar(...)` / `RouteSearcher.dijkstra(...)` — the generic
+  search used by the planner, returning a `SearchResult<N>(path, totalCost)`
+
+```java
+try (var client = new Client("localhost", 2000)) {
+    client.setTimeout(Duration.ofSeconds(10));
+
+    try (var world = client.getWorld();
+         var map = world.getMap()) {
+
+        // the road network of the map, one round trip to the server
+        try (var topology = map.getTopology()) {
+            System.out.println(topology.size() + " road segments");
+        }
+
+        // a route from one location to another
+        try (var planner = new GlobalRoutePlanner(map, 2.0)) {
+            var route = planner.traceRoute(
+                    new Location(-93.98, 112.38, 0.0),
+                    new Location(70.00, -64.16, 0.0));
+
+            for (var entry : route) {
+                System.out.println(entry.roadOption() + " "
+                        + entry.waypoint().getTransform().location());
+            }
+        }
+    }
+}
+```
 
 ## Example
 
@@ -234,6 +289,31 @@ try (var client = new Client("localhost", 2000)) {
     }
 }
 ```
+
+## Gotchas
+
+Three behaviours of the bridge are worth knowing before writing code
+against it — all of them were found while recording the animations
+above:
+
+- **The state of an actor is read from the last frame the client
+  received.** A vehicle that was just spawned is not part of that frame
+  yet, so `vehicle.getTransform()` returns the origin
+  (`0, 0, 0`) right after the spawn. Wait for the next frame (a few
+  tens of milliseconds, or one `world.tick()` in synchronous mode)
+  before reading it.
+
+- **`CameraImage.toBufferedImage()` returns an image with an alpha
+  channel.** The JPEG writer of the JDK does not support ARGB and
+  `ImageIO.write(image, "jpg", file)` fails *silently*, returning
+  `false` without writing anything. Write PNG, or flatten the image to
+  `TYPE_INT_RGB` first.
+
+- **`traceRoute()` starts at the closest node of the topology**, which
+  can be a few meters *behind* the origin you asked for — the planner
+  projects the origin onto the road network and works from there. The
+  first leg of the route is not necessarily the direction the origin
+  was facing.
 
 ## Prerequisites to build from source
 
@@ -394,32 +474,59 @@ JavaCPP `maven-compiler-plugin` to select the matching
 classifier (for instance, when cross-building), pass
 `-Dcarla.native.platform=linux-x86_64` on the command line.
 
-## Manual Build (must run in the root of the project)
+### One script per operating system
 
-Windows:
+Both scripts do the same thing: they set up the toolchain, run
+`mvn -Pnative clean package` and **publish the resulting JARs into
+`jars/`**. There is no manual copy step between the build and the
+commit — the classifier is derived from the host OS, so a Linux build
+can never be published as a Windows artifact.
+
+Windows (Visual Studio Build Tools required):
+
 ```powershell
-cmd.exe /s /c "set `"JAVA_HOME=J:\tools\jdk-17`" && set `"PATH=J:\tools\jdk-17\bin;%PATH%`" && set `"CARLA_INCLUDE_DIR=J:\carla-sdk\include`" && set `"CARLA_LIB_DIR=J:\carla-sdk\lib`" && `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 >nul && mvn -Pnative clean package -DskipTests && copy target\carla-simulator-javacpp-*.jar jars\"
+powershell -ExecutionPolicy Bypass -File scripts/build-javacpp.ps1
 ```
 
-Linux:
+Linux (Ubuntu 22.04, with the CARLA client SDK assembled in
+`carla-sdk/`):
+
 ```bash
-bash -c 'export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64/ && export PATH="$JAVA_HOME/bin:$PATH" && export CARLA_INCLUDE_DIR=$HOME/carla-sdk/include && export CARLA_LIB_DIR=$HOME/carla-sdk/lib && mvn -Pnative clean package -DskipTests && cp target/carla-simulator-javacpp-*.jar jars/'
+bash scripts/build-javacpp.sh
 ```
 
-## Compilation process and building
+Both accept the same options in their own idiom; the useful ones are:
 
-Linux (Ubuntu 22.04, inside WSL or a native install — see
-[Build the C++ Client SDK on Linux](#build-the-c-client-sdk-on-linux)
-above for the LibCarla build that produces `carla-sdk/`):
-```bash
-export JAVA_HOME="$HOME/carla-simulator-javacpp/tools/jdk-17"
-export PATH="$JAVA_HOME/bin:$PATH"
-export CARLA_INCLUDE_DIR="$HOME/carla-simulator-javacpp/carla-sdk/include"
-export CARLA_LIB_DIR="$HOME/carla-simulator-javacpp/carla-sdk/lib"
-mvn -Pnative clean package -DskipTests
+| Option | Meaning |
+|---|---|
+| `-SdkDir` / `CARLA_SDK` | where the CARLA SDK lives (default `J:\carla-sdk` / `$HOME/carla-sdk`) |
+| `-JavaHome` / `JAVA_HOME` | the JDK used for the build (auto-detected when not set) |
+| `-Maven` / `mvn` | the Maven executable |
+| `-SkipTests` | skip the unit tests (the default of the release flow) |
+| `-NoPublish` / `ASSEMBLE_SDK=0` | build without touching `jars/` / without rebuilding the SDK |
+
+The version is always read from the `pom.xml`, never hardcoded, so the
+published JARs cannot drift from the sources.
+
+### Releasing to Maven Central
+
+The native artifacts have to be built once per operating system, and
+the two builds land in the same `jars/` directory. The commit is the
+only thing that travels between the machines:
+
+```text
+Windows: scripts/build-javacpp.ps1  ->  jars/*-windows-x86_64.jar  ->  git commit + push
+Linux:   scripts/build-javacpp.sh    ->  jars/*-linux-x86_64.jar    ->  git commit + push
+Either:  scripts/build-centralbundle.sh -> target/central-bundle-VERSION.zip
 ```
 
-Output (the classifier suffix is the value of
+`scripts/build-centralbundle.sh` collects the JARs, the POM, the GPG
+signatures and the checksums into the bundle layout that
+[Central](https://central.sonatype.com/) expects, and fails when an
+artifact is missing — so a bundle can never be produced with only one
+platform in it.
+
+Output of the build (the classifier suffix is the value of
 `${os.detected.classifier}` for the host that ran the build):
 
 ```text
@@ -430,8 +537,8 @@ target/carla-simulator-javacpp-VERSION-javadoc.jar
 ```
 
 The last two jars are produced automatically by the build
-(`maven-source-plugin` and `maven-javadoc-plugin`, both bound to
-the `package` phase). The sources jar contains only the
+(`maven-source-plugin` and `maven-javadoc-plugin`, both bound to the
+`package` phase). The sources jar contains only the
 `org.carla.javacpp.api` sources (the JavaCPP-generated binding
 and the bundled examples are excluded), and the javadoc jar
 contains the browsable HTML documentation for the same surface.
@@ -453,32 +560,40 @@ Run this after every API or native bridge change before testing from another Mav
 Then run from your IDE or compile/run:
 
 ```text
-src/examples/java/CarlaJavaSmokeTest.java
-src/examples/java/CarlaCameraViewer.java
-src/examples/java/CarlaTutorialExample.java
-src/examples/java/CarlaSensorSynchronizationExample.java
-src/examples/java/CarlaLidarViewer.java
-src/examples/java/CarlaMultiSensorViewer.java
-src/examples/java/CarlaWeatherExample.java
-src/examples/java/CarlaTrafficExample.java
-src/examples/java/CarlaStartRecordingExample.java
-src/examples/java/CarlaReplayRecordingExample.java
-src/examples/java/CarlaRecorderFileInfoExample.java
-src/examples/java/CarlaRecorderCollisionsExample.java
-src/examples/java/CarlaRecorderActorsBlockedExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaJavaSmokeTest.java
+src/main/java/org/carla/javacpp/examples/java/CarlaCameraViewer.java
+src/main/java/org/carla/javacpp/examples/java/CarlaTutorialExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaSensorSynchronizationExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaLidarViewer.java
+src/main/java/org/carla/javacpp/examples/java/CarlaMultiSensorViewer.java
+src/main/java/org/carla/javacpp/examples/java/CarlaWeatherExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaTrafficExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaStartRecordingExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaReplayRecordingExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaRecorderFileInfoExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaRecorderCollisionsExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaRecorderActorsBlockedExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaLateralOffsetAnimation.java
+src/main/java/org/carla/javacpp/examples/java/CarlaRoutePlanningAnimation.java
 ```
 
 `CarlaCameraViewer` is the manual driving example with an RGB camera attached behind the vehicle.
 
+`CarlaLateralOffsetAnimation` and `CarlaRoutePlanningAnimation` are the
+examples the animations of this README come from: they drive a vehicle in
+the live simulator and write the frames of the route planning
+(`GlobalRoutePlanner`, `Map.getTopology()`) and of the lateral offset
+(`GlobalRoutePlanner.lateralOffset`).
+
 The corresponding original Python examples copied from CARLA are under:
 
 ```text
-src/examples/python/original
+src/main/java/org/carla/javacpp/examples/python/original
 ```
 
 Each Java example points to the Python file it was based on, and each copied Python file points back to the Java alternative.
 
-The examples live under `src/examples`, outside `src/main`, so Maven does not include them in the final library JAR.
+The examples live under `src/main/java/org/carla/javacpp/examples`, next to the API they use; they are excluded from the sources JAR published to Maven Central.
 
 The copied CARLA examples are MIT-licensed. Keep their original copyright headers and see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the original source link and license text.
 
@@ -519,8 +634,9 @@ be added as `*IT` classes.
 - `src/main/cpp/CarlaBridge.cpp`
 - `src/main/java/org/carla/javacpp/binding/CarlaNative.java`
 - `src/main/java/org/carla/javacpp/api`
-- `src/examples/java`
-- `src/examples/python/original`
+- `src/main/java/org/carla/javacpp/agents/navigation`
+- `src/main/java/org/carla/javacpp/examples/java`
+- `src/main/java/org/carla/javacpp/examples/python/original`
 
 More detail is in [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
@@ -648,13 +764,15 @@ Upload the file:
 
 ### TODO
 
-The methods below are missing, and are important to make the walkers move:
+The walker API is bound and usable — `World.spawnWalker(...)`,
+`World.getRandomLocationFromNavigation()`, `Walker.applyControl(...)` and
+`WalkerControl.forward(...)` / `forwardJumping(...)` are all in place, the
+same way the Python client drives a walker with `walker.apply_control()`.
+
+What is still missing is the *walker controller* of the C++ client, the
+agent that walks a navigation path by itself:
 
 ```
-WorldHandle
-├── GetRandomLocationFromNavigation()
-└── SpawnWalkerController()
-
 WalkerControllerHandle
 ├── Start()
 ├── Stop()

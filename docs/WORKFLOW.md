@@ -106,7 +106,8 @@ Write-Host "Bin:     $DEST\bin"
 In this repository, that SDK is expected at:
 
 ```text
-J:\carla_javacpp_integration\carla-sdk
+J:\carla-sdk          (Windows)
+~/carla-sdk                    (Linux)
 ```
 
 ## C++ SDK Smoke Test
@@ -162,34 +163,80 @@ This proved that the CARLA C++ client could connect to a running simulator befor
 
 Use JavaCPP `1.5.10`, pinned in `pom.xml`.
 
-From a normal PowerShell in the repository root:
+There is one script per operating system. Both of them set up the
+toolchain, run the native build and publish the JARs into `jars/`, so
+there is no manual copy step between the build and the commit.
+
+Windows:
 
 ```powershell
-cmd.exe /s /c "set `"JAVA_HOME=J:\carla_javacpp_integration\tools\jdk-25\jdk-25.0.3+9`" && set `"PATH=J:\carla_javacpp_integration\tools\jdk-25\jdk-25.0.3+9\bin;%PATH%`" && set `"CARLA_INCLUDE_DIR=J:\carla_javacpp_integration\carla-sdk\include`" && set `"CARLA_LIB_DIR=J:\carla_javacpp_integration\carla-sdk\lib`" && `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 >nul && mvn -Pnative clean package -DskipTests"
+powershell -ExecutionPolicy Bypass -File scripts/build-javacpp.ps1
 ```
+
+Linux:
+
+```bash
+bash scripts/build-javacpp.sh
+```
+
+What the scripts take care of:
+
+| Step | Windows (`build-javacpp.ps1`) | Linux (`build-javacpp.sh`) |
+|---|---|---|
+| Visual Studio environment | runs `VsDevCmd.bat -arch=x64 -host_arch=x64` | not needed |
+| CARLA SDK | `J:\carla-sdk` (`-SdkDir`) | `$HOME/carla-sdk` (`CARLA_SDK`), reassembled from `CARLA_SOURCE` |
+| JDK | `JAVA_HOME` or the first JDK 17 in `~/.jdks` (`-JavaHome`) | `JAVA_HOME` or the first JDK 17 in the usual places |
+| Maven | `mvn` on the PATH (`-Maven`) | `mvn` on the PATH |
+| Build | `mvn -Pnative clean package` | `mvn -Pnative clean package` |
+| Publish | copies the JARs into `jars/` | copies the JARs into `jars/` |
+
+The version is read from the `pom.xml` by both scripts, and the
+platform classifier is derived from the host OS — a Linux build can
+never be published as a Windows artifact.
 
 Successful output creates:
 
 ```text
-target/carla-simulator-javacpp-0.3.0-SNAPSHOT.jar
-target/carla-simulator-javacpp-0.3.0-SNAPSHOT-windows-x86_64.jar
+target/carla-simulator-javacpp-VERSION.jar
+target/carla-simulator-javacpp-VERSION-{windows,linux}-x86_64.jar
+target/carla-simulator-javacpp-VERSION-sources.jar
+target/carla-simulator-javacpp-VERSION-javadoc.jar
 ```
 
-The first JAR contains Java classes. The second JAR contains the Windows native `jniCarlaNative.dll`.
+The first JAR contains the Java classes, the second one the native
+library (`jniCarlaNative.dll` or `libjniCarlaNative.so`).
+
+## Releasing to Maven Central
+
+The native artifacts have to be built once per operating system, and
+both builds land in the same `jars/` directory. The commit is the only
+thing that travels between the two machines:
+
+```text
+Windows: scripts/build-javacpp.ps1  ->  jars/*-windows-x86_64.jar  ->  git commit + push
+Linux:   scripts/build-javacpp.sh    ->  jars/*-linux-x86_64.jar    ->  git commit + push
+Either:  scripts/build-centralbundle.sh -> target/central-bundle-VERSION.zip
+```
+
+`scripts/build-centralbundle.sh` stages the JARs, the POM, the GPG
+signatures and the MD5/SHA1/SHA256/SHA512 checksums in the layout that
+[Central](https://central.sonatype.com/) expects, and refuses to build
+the bundle when an artifact of the set is missing.
 
 ## Install Locally
 
-After every API or native bridge change, install both JARs into the local Maven repository:
+After every API or native bridge change, install the JARs into the
+local Maven repository:
 
 ```powershell
-.\scripts\Install-LocalArtifacts.ps1
+.\scripts\install-local-artifacts.ps1
 ```
 
 This installs:
 
 ```text
-org.carla:carla-simulator-javacpp:0.3.0-SNAPSHOT
-org.carla:carla-simulator-javacpp:0.3.0-SNAPSHOT:windows-x86_64
+io.github.guilherme-alves-silve:carla-simulator-javacpp:VERSION
+io.github.guilherme-alves-silve:carla-simulator-javacpp:VERSION:windows-x86_64
 ```
 
 ## Main Project Dependency
@@ -215,31 +262,31 @@ In another Maven project, use:
 Start CARLA first, then run one of:
 
 ```text
-src/examples/java/CarlaJavaSmokeTest.java
-src/examples/java/CarlaCameraViewer.java
-src/examples/java/CarlaTutorialExample.java
-src/examples/java/CarlaSensorSynchronizationExample.java
-src/examples/java/CarlaLidarViewer.java
-src/examples/java/CarlaMultiSensorViewer.java
-src/examples/java/CarlaWeatherExample.java
-src/examples/java/CarlaTrafficExample.java
-src/examples/java/CarlaStartRecordingExample.java
-src/examples/java/CarlaReplayRecordingExample.java
-src/examples/java/CarlaRecorderFileInfoExample.java
-src/examples/java/CarlaRecorderCollisionsExample.java
-src/examples/java/CarlaRecorderActorsBlockedExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaJavaSmokeTest.java
+src/main/java/org/carla/javacpp/examples/java/CarlaCameraViewer.java
+src/main/java/org/carla/javacpp/examples/java/CarlaTutorialExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaSensorSynchronizationExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaLidarViewer.java
+src/main/java/org/carla/javacpp/examples/java/CarlaMultiSensorViewer.java
+src/main/java/org/carla/javacpp/examples/java/CarlaWeatherExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaTrafficExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaStartRecordingExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaReplayRecordingExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaRecorderFileInfoExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaRecorderCollisionsExample.java
+src/main/java/org/carla/javacpp/examples/java/CarlaRecorderActorsBlockedExample.java
 ```
 
 `CarlaCameraViewer` uses map spawn points and `trySpawnVehicle`, then attaches an RGB camera behind the vehicle for manual driving.
 
 Recorder examples mirror CARLA's Python recorder scripts: start recording, replay a file, inspect file info, list collisions, and list blocked actors.
 
-These files are intentionally under `src/examples`, not `src/main`, so they can be opened or marked as a source root in the IDE without becoming part of the packaged library JAR.
+These files live under `src/main/java/org/carla/javacpp/examples/java`, next to the API they use, and are excluded from the sources JAR published to Maven Central.
 
 The original Python examples copied from CARLA are stored in:
 
 ```text
-src/examples/python/original
+src/main/java/org/carla/javacpp/examples/python/original
 ```
 
 Only a small cross-reference docstring was added to each copied Python file:
