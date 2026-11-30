@@ -29,11 +29,13 @@
 #include <carla/client/Sensor.h>
 #include <carla/client/Vehicle.h>
 #include <carla/client/Walker.h>
+#include <carla/client/WalkerAIController.h>
 #include <carla/client/Waypoint.h>
 #include <carla/client/World.h>
 #include <carla/geom/Location.h>
 #include <carla/geom/Rotation.h>
 #include <carla/geom/Transform.h>
+#include <carla/geom/Vector3D.h>
 #include <carla/rpc/ActorId.h>
 #include <carla/rpc/EpisodeSettings.h>
 #include <carla/rpc/VehicleControl.h>
@@ -76,6 +78,14 @@ TransformValue FromCarlaTransform(const carla::geom::Transform &transform) {
   value.rotation.pitch = transform.rotation.pitch;
   value.rotation.yaw = transform.rotation.yaw;
   value.rotation.roll = transform.rotation.roll;
+  return value;
+}
+
+Vector3DValue FromCarlaVector(const carla::geom::Vector3D &vector) {
+  Vector3DValue value{};
+  value.x = vector.x;
+  value.y = vector.y;
+  value.z = vector.z;
   return value;
 }
 
@@ -221,6 +231,18 @@ void ClientHandle::SetReplayerIgnoreSpectator(bool ignore_spectator) const {
   client_->SetReplayerIgnoreSpectator(ignore_spectator);
 }
 
+StringListHandle *ClientHandle::GetAvailableMaps() const {
+  return new StringListHandle(client_->GetAvailableMaps());
+}
+
+std::string ClientHandle::GetServerVersion() const {
+  return client_->GetServerVersion();
+}
+
+std::string ClientHandle::GetClientVersion() const {
+  return client_->GetClientVersion();
+}
+
 WorldHandle::WorldHandle(carla::client::World world)
     : world_(std::make_unique<carla::client::World>(std::move(world))) {}
 
@@ -261,6 +283,22 @@ TransformListHandle *WorldHandle::GetSpawnPoints() const {
     transforms.push_back(FromCarlaTransform(spawn_point));
   }
   return new TransformListHandle(std::move(transforms));
+}
+
+ActorHandle *WorldHandle::GetSpectator() const {
+  auto spectator = world_->GetSpectator();
+  if (!spectator) {
+    return nullptr;
+  }
+  return new ActorHandle(std::move(spectator));
+}
+
+ActorHandle *WorldHandle::GetActor(uint64_t actor_id) const {
+  auto actor = world_->GetActor(carla::rpc::ActorId(actor_id));
+  if (!actor) {
+    return nullptr;
+  }
+  return new ActorHandle(std::move(actor));
 }
 
 WorldSettingsValue WorldHandle::GetSettings() const {
@@ -318,6 +356,32 @@ ActorHandle *WorldHandle::SpawnActor(const BlueprintHandle &blueprint,
 ActorHandle *WorldHandle::TrySpawnActor(const BlueprintHandle &blueprint,
                                         const TransformValue &transform) const {
   auto actor = world_->TrySpawnActor(blueprint.Get(), ToCarlaTransform(transform));
+  if (!actor) {
+    return nullptr;
+  }
+  return new ActorHandle(actor);
+}
+
+ActorHandle *WorldHandle::SpawnActorWithParent(const BlueprintHandle &blueprint,
+                                               const TransformValue &transform,
+                                               const ActorHandle &parent) const {
+  auto actor = world_->SpawnActor(
+      blueprint.Get(),
+      ToCarlaTransform(transform),
+      parent.Get().get());
+  if (!actor) {
+    throw std::runtime_error("CARLA returned an empty actor handle");
+  }
+  return new ActorHandle(actor);
+}
+
+ActorHandle *WorldHandle::TrySpawnActorWithParent(const BlueprintHandle &blueprint,
+                                                  const TransformValue &transform,
+                                                  const ActorHandle &parent) const {
+  auto actor = world_->TrySpawnActor(
+      blueprint.Get(),
+      ToCarlaTransform(transform),
+      parent.Get().get());
   if (!actor) {
     return nullptr;
   }
@@ -587,6 +651,53 @@ TransformValue ActorHandle::GetTransform() const {
   return FromCarlaTransform(actor_->GetTransform());
 }
 
+ActorHandle *ActorHandle::GetParent() const {
+  auto parent = actor_->GetParent();
+  if (!parent) {
+    return nullptr;
+  }
+  return new ActorHandle(parent);
+}
+
+void ActorHandle::SetTransform(const TransformValue &transform) {
+  actor_->SetTransform(ToCarlaTransform(transform));
+}
+
+void ActorHandle::SetLocation(const LocationValue &location) {
+  actor_->SetLocation(carla::geom::Location(
+      static_cast<float>(location.x),
+      static_cast<float>(location.y),
+      static_cast<float>(location.z)));
+}
+
+Vector3DValue ActorHandle::GetVelocity() const {
+  return FromCarlaVector(actor_->GetVelocity());
+}
+
+Vector3DValue ActorHandle::GetAngularVelocity() const {
+  return FromCarlaVector(actor_->GetAngularVelocity());
+}
+
+Vector3DValue ActorHandle::GetAcceleration() const {
+  return FromCarlaVector(actor_->GetAcceleration());
+}
+
+void ActorHandle::SetSimulatePhysics(bool enabled) {
+  actor_->SetSimulatePhysics(enabled);
+}
+
+bool ActorHandle::IsAlive() const {
+  return actor_->IsAlive();
+}
+
+bool ActorHandle::IsDormant() const {
+  return actor_->IsDormant();
+}
+
+bool ActorHandle::IsActive() const {
+  return actor_->IsActive();
+}
+
 bool ActorHandle::Destroy() const {
   return actor_->Destroy();
 }
@@ -677,6 +788,38 @@ bool ActorHandle::GetWalkerControlJump() const {
   return walker->GetWalkerControl().jump;
 }
 
+void ActorHandle::StartWalkerController() {
+  auto controller = boost::dynamic_pointer_cast<carla::client::WalkerAIController>(actor_);
+  if (!controller) {
+    throw std::runtime_error("actor is not a CARLA walker controller");
+  }
+  controller->Start();
+}
+
+void ActorHandle::StopWalkerController() {
+  auto controller = boost::dynamic_pointer_cast<carla::client::WalkerAIController>(actor_);
+  if (!controller) {
+    throw std::runtime_error("actor is not a CARLA walker controller");
+  }
+  controller->Stop();
+}
+
+void ActorHandle::GoToLocationWalkerController(const LocationValue &destination) {
+  auto controller = boost::dynamic_pointer_cast<carla::client::WalkerAIController>(actor_);
+  if (!controller) {
+    throw std::runtime_error("actor is not a CARLA walker controller");
+  }
+  controller->GoToLocation(ToCarlaLocation(destination));
+}
+
+void ActorHandle::SetWalkerControllerMaxSpeed(float max_speed) {
+  auto controller = boost::dynamic_pointer_cast<carla::client::WalkerAIController>(actor_);
+  if (!controller) {
+    throw std::runtime_error("actor is not a CARLA walker controller");
+  }
+  controller->SetMaxSpeed(max_speed);
+}
+
 const carla::SharedPtr<carla::client::Actor> &ActorHandle::Get() const {
   return actor_;
 }
@@ -695,6 +838,22 @@ TransformValue TransformListHandle::Get(size_t index) const {
     throw std::out_of_range("transform index out of range");
   }
   return transforms_[index];
+}
+
+StringListHandle::StringListHandle(std::vector<std::string> values)
+    : values_(std::move(values)) {}
+
+StringListHandle::~StringListHandle() = default;
+
+size_t StringListHandle::Size() const {
+  return values_.size();
+}
+
+std::string StringListHandle::Get(size_t index) const {
+  if (index >= values_.size()) {
+    throw std::out_of_range("string index out of range");
+  }
+  return values_[index];
 }
 
 CameraImageHandle::CameraImageHandle(size_t frame,
@@ -1093,6 +1252,10 @@ void DeleteActorListHandle(ActorListHandle *handle) {
 }
 
 void DeleteTransformListHandle(TransformListHandle *handle) {
+  delete handle;
+}
+
+void DeleteStringListHandle(StringListHandle *handle) {
   delete handle;
 }
 

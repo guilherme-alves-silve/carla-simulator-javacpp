@@ -1,6 +1,8 @@
 package org.carla.javacpp.api;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.carla.javacpp.binding.CarlaNative;
 
@@ -344,6 +346,49 @@ public final class Client extends NativeHandle<CarlaNative.ClientHandle> {
      */
     public void setReplayerIgnoreSpectator(boolean ignoreSpectator) {
         handle().SetReplayerIgnoreSpectator(ignoreSpectator);
+    }
+
+    /**
+     * Lists the maps the server can load.
+     *
+     * <p>The names are the ones accepted by {@link #loadWorld(String)},
+     * for example {@code Town01HD_Opt}.</p>
+     *
+     * @return an immutable list with the name of every available map.
+     * @throws CarlaException if the client is already closed.
+     */
+    public List<String> getAvailableMaps() {
+        var nativeResult = handle().GetAvailableMaps();
+        try {
+            var maps = new ArrayList<String>(Math.toIntExact(nativeResult.Size()));
+            for (long i = 0; i < nativeResult.Size(); i++) {
+                maps.add(nativeResult.Get(i));
+            }
+            return List.copyOf(maps);
+        } finally {
+            nativeResult.deallocate(false);                      // disarm the JavaCPP deallocator, do not free
+            CarlaNative.DeleteStringListHandle(nativeResult);   // performs the single C++ delete
+        }
+    }
+
+    /**
+     * Returns the version of the simulator the client is talking to.
+     *
+     * @return the server version, for example {@code 0.9.16}.
+     * @throws CarlaException if the client is already closed.
+     */
+    public String getServerVersion() {
+        return handle().GetServerVersion();
+    }
+
+    /**
+     * Returns the version of the client library itself.
+     *
+     * @return the client version.
+     * @throws CarlaException if the client is already closed.
+     */
+    public String getClientVersion() {
+        return handle().GetClientVersion();
     }
 
     /**

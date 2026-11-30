@@ -103,6 +103,29 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     @NoOffset
+    public static class Vector3DValue extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public Vector3DValue() {
+            allocate();
+        }
+
+        private native void allocate();
+
+        public native double x();
+        public native Vector3DValue x(double value);
+
+        public native double y();
+        public native Vector3DValue y(double value);
+
+        public native double z();
+        public native Vector3DValue z(double value);
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
     public static class RotationValue extends Pointer {
         static {
             CarlaNative.load();
@@ -301,6 +324,12 @@ public final class CarlaNative {
         public native void SetReplayerIgnoreHero(boolean ignoreHero);
 
         public native void SetReplayerIgnoreSpectator(boolean ignoreSpectator);
+
+        public native StringListHandle GetAvailableMaps();
+
+        public native @StdString String GetServerVersion();
+
+        public native @StdString String GetClientVersion();
     }
 
     @Namespace("carlajava")
@@ -319,6 +348,10 @@ public final class CarlaNative {
         public native ActorListHandle GetActors();
 
         public native TransformListHandle GetSpawnPoints();
+
+        public native ActorHandle GetSpectator();
+
+        public native ActorHandle GetActor(@Cast("uint64_t") long actorId);
 
         @ByVal
         public native WorldSettingsValue GetSettings();
@@ -342,6 +375,16 @@ public final class CarlaNative {
         public native ActorHandle SpawnActor(@ByRef BlueprintHandle blueprint, @ByRef TransformValue transform);
 
         public native ActorHandle TrySpawnActor(@ByRef BlueprintHandle blueprint, @ByRef TransformValue transform);
+
+        public native ActorHandle SpawnActorWithParent(
+            @ByRef BlueprintHandle blueprint,
+            @ByRef TransformValue transform,
+            @ByRef ActorHandle parent);
+
+        public native ActorHandle TrySpawnActorWithParent(
+            @ByRef BlueprintHandle blueprint,
+            @ByRef TransformValue transform,
+            @ByRef ActorHandle parent);
 
         public native CameraSensorHandle SpawnRgbCamera(
             @ByRef ActorHandle parent,
@@ -490,6 +533,29 @@ public final class CarlaNative {
         @ByVal
         public native TransformValue GetTransform();
 
+        public native ActorHandle GetParent();
+
+        public native void SetTransform(@ByRef TransformValue transform);
+
+        public native void SetLocation(@ByRef LocationValue location);
+
+        @ByVal
+        public native Vector3DValue GetVelocity();
+
+        @ByVal
+        public native Vector3DValue GetAngularVelocity();
+
+        @ByVal
+        public native Vector3DValue GetAcceleration();
+
+        public native void SetSimulatePhysics(boolean enabled);
+
+        public native boolean IsAlive();
+
+        public native boolean IsDormant();
+
+        public native boolean IsActive();
+
         public native boolean Destroy();
 
         public native void SetAutopilot(boolean enabled, @Cast("uint16_t") int trafficManagerPort);
@@ -517,6 +583,14 @@ public final class CarlaNative {
         public native float GetWalkerControlSpeed();
 
         public native boolean GetWalkerControlJump();
+
+        public native void StartWalkerController();
+
+        public native void StopWalkerController();
+
+        public native void GoToLocationWalkerController(@ByRef LocationValue destination);
+
+        public native void SetWalkerControllerMaxSpeed(float maxSpeed);
     }
 
     @Namespace("carlajava")
@@ -530,6 +604,18 @@ public final class CarlaNative {
 
         @ByVal
         public native TransformValue Get(long index);
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class StringListHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long Size();
+
+        public native @StdString String Get(long index);
     }
 
     @Namespace("carlajava")
@@ -689,6 +775,9 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     public static native void DeleteTransformListHandle(TransformListHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteStringListHandle(StringListHandle handle);
 
     @Namespace("carlajava")
     public static native void DeleteCameraSensorHandle(CameraSensorHandle handle);

@@ -8,7 +8,7 @@ CARLA Simulator Running in Java:
 
 ![CARLA Simulator Running in Java](docs/carla_simulator_demo_java.gif)
 
-Route planning with the 0.3.0 API: `Map.getTopology()` returns the road
+Route planning with the 0.4.0 API: `Map.getTopology()` returns the road
 network in a single round trip and `GlobalRoutePlanner.traceRoute()` plans a
 route on it. The animation below is the live simulator — the vehicle drives
 the route the planner returned, the panel on the right shows the values of
@@ -191,16 +191,21 @@ Implemented surface:
 - `Client(host, port)`
 - `Client.setTimeout(Duration)`
 - `Client.getWorld()`
+- `Client.getAvailableMaps()` / `Client.getServerVersion()` / `Client.getClientVersion()`
 - `World.getMapName()`
 - `World.getMap()`
 - `World.getBlueprintLibrary()`
 - `World.getActors()`
+- `World.getActor(id)`
+- `World.getSpectator()`
 - `World.getSpawnPoints()`
 - `World.getSettings()` / `World.applySettings(...)` / `World.tick()`
 - `World.getWeather()` / `World.setWeather(...)`
 - `World.spawnActor(...)` / `World.trySpawnActor(...)`
+- `World.spawnActor(..., parent)` / `World.trySpawnActor(..., parent)`
 - `World.spawnVehicle(...)` / `World.trySpawnVehicle(...)`
 - `World.spawnWalker(...)` / `World.trySpawnWalker(...)`
+- `World.spawnWalkerController(..., parent)` / `World.trySpawnWalkerController(..., parent)`
 - `World.spawnRgbCamera(...)`
 - `World.spawnCollisionSensor(...)`
 - `World.spawnLidar(...)`
@@ -209,12 +214,20 @@ Implemented surface:
 - `BlueprintLibrary.filter(pattern)` / `BlueprintLibrary.find(id)`
 - `Blueprint.setAttribute(key, value)`
 - `Actor.getId()` / `Actor.getTypeId()` / `Actor.getTransform()` / `Actor.getLocation()` / `Actor.destroy()`
+- `Actor.setTransform(...)` / `Actor.setLocation(...)`
+- `Actor.getParent()`
+- `Actor.getVelocity()` / `Actor.getAngularVelocity()` / `Actor.getAcceleration()`
+- `Actor.setSimulatePhysics(boolean)` / `Actor.isAlive()` / `Actor.isDormant()` / `Actor.isActive()`
 - `Vehicle.applyControl(VehicleControl)` / `Vehicle.setAutopilot(boolean)`
 - `Walker.applyControl(WalkerControl)` / `Walker.getWalkerControl()`
-- `WalkerControl.forward(speed)` / `WalkerControl.forwardJumping(speed)`
+- `WalkerControl.forward(speed)` / `WalkerControl.forwardJumping(speed)` / `WalkerControl.left(speed)` / `WalkerControl.right(speed)` / `WalkerControl.backward(speed)` / `WalkerControl.of(direction, speed)`
+- `WalkerController.start()` / `WalkerController.stop()` / `WalkerController.goToLocation(...)` / `WalkerController.setMaxSpeed(...)` / `WalkerController.getWalker()`
 - `Camera.listen(...)` / `Camera.pollImage(...)`
 - `CollisionSensor.listen(...)` / `CollisionSensor.pollEvent(...)`
 - `LidarSensor.listen(...)` / `LidarSensor.pollMeasurement(...)`
+
+The complete list of what is still missing, against the Python client of
+CARLA 0.9.16, is in [docs/API-GAPS.md](docs/API-GAPS.md).
 
 ### Map, topology and waypoints
 
@@ -292,7 +305,7 @@ try (var client = new Client("localhost", 2000)) {
 
 ## Gotchas
 
-Four behaviours of the bridge are worth knowing before writing code
+Six behaviours of the bridge are worth knowing before writing code
 against it — all of them were found while recording the animations
 above and running the container tests:
 
@@ -322,6 +335,16 @@ above and running the container tests:
   even though the RPC answers. A container has to publish those two
   ports on the same numbers of the host — which is what the
   `container-tests` profile does.
+
+- **The walker AI controller needs the walker as its parent.** It is
+  created with `world.spawnWalkerController(blueprint, transform,
+  walker)`; a controller without a parent is created all the same, but
+  the server refuses to start it (`not attached to walker`).
+
+- **The speed and the target of the controller come after `start()`.**
+  The walker joins the navigation mesh when the controller starts, so
+  `setMaxSpeed()` and `goToLocation()` before `start()` are silently
+  ignored by the server.
 
 ## Prerequisites to build from source
 
@@ -663,7 +686,10 @@ mvn -Pnative -Pcontainer-tests verify
 
 The tests cover the connection, the map, the topology, the route
 planner, the spawn of a vehicle (including the frame the client reads
-the actors from) and the spawn of a walker.
+the actors from), the spawn of a walker and its manual control, the
+spectator (read and moved), the AI controller of a pedestrian, the
+lookup of an actor by its id, and the maps and the versions of the
+server.
 
 ## Project Files
 
@@ -790,7 +816,7 @@ Publish Component:
 
 Description:
 ```text
-CARLA Simulator integrated using JavaCPP. Version 0.3.0 - Java binding and Java facade for the CARLA C++ client SDK.
+CARLA Simulator integrated using JavaCPP. Version 0.4.0 - Java binding and Java facade for the CARLA C++ client SDK.
 Links:
 - https://carla.org/
 - https://github.com/bytedeco/javacpp
@@ -801,19 +827,30 @@ Upload the file:
 
 ### TODO
 
-The walker API is bound and usable — `World.spawnWalker(...)`,
-`World.getRandomLocationFromNavigation()`, `Walker.applyControl(...)` and
-`WalkerControl.forward(...)` / `forwardJumping(...)` are all in place, the
-same way the Python client drives a walker with `walker.apply_control()`.
+The walker API is bound and usable. The pedestrian can be driven by
+hand — `World.spawnWalker(...)`, `World.getRandomLocationFromNavigation()`,
+`Walker.applyControl(...)` and the `WalkerControl` factories — the same
+way the Python client drives a walker with `walker.apply_control()`.
 
-What is still missing is the *walker controller* of the C++ client, the
-agent that walks a navigation path by itself:
+The *walker controller* of the C++ client is bound too, the agent that
+walks a navigation path by itself. It has to be created with the walker
+it drives as its parent, otherwise the server refuses to start it:
 
+```java
+var blueprint = world.getBlueprintLibrary().find("controller.ai.walker");
+try (var controller = world.spawnWalkerController(blueprint, walker.getTransform(), walker)) {
+    controller.start();
+    controller.goToLocation(destination);
+    controller.setMaxSpeed(1.4f);
+}
 ```
-WalkerControllerHandle
-├── Start()
-├── Stop()
-├── GoToLocation()
-├── SetMaxSpeed()
-└── Destroy()
-```
+
+The order matters: the walker only joins the navigation mesh when the
+controller starts, so the speed and the target have to be set after
+`start()`.
+
+What is still missing is listed in [docs/API-GAPS.md](docs/API-GAPS.md):
+the tick listeners and the world snapshot, the traffic lights, the
+attributes of the actors, the light and the physics controls of the
+vehicle, the landmarks and the road marks of the map, and the value
+types that come with them.

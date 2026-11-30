@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
 
@@ -232,6 +234,111 @@ final class CarlaContainerIT {
                 walker.applyControl(WalkerControl.forward(1.0f));
                 assertEquals(1.0f, walker.getWalkerControl().directionX(), 1.0e-6);
             }
+        }
+    }
+
+    @Test
+    void readsTheSpectatorAndMovesIt() {
+        try (var world = client.getWorld();
+             var spectator = world.getSpectator()) {
+            assertNotNull(spectator);
+            // The spectator is a regular actor of the world, registered
+            // under the type id "spectator". The server assigns its id,
+            // so it is not always 0.
+            assertEquals("spectator", spectator.getTypeId());
+
+            var byId = world.getActor(spectator.getId());
+            assertNotNull(byId);
+            assertEquals("spectator", byId.getTypeId());
+            assertTrue(spectator.isAlive());
+
+            var before = spectator.getTransform();
+            assertNotNull(before);
+
+            var moved = new Transform(
+                    new Location(before.location().x() + 5.0, before.location().y(), before.location().z()),
+                    before.rotation());
+            spectator.setTransform(moved);
+
+            // The change lands on the next frame the client receives.
+            for (int i = 0; i < 100; i++) {
+                var now = spectator.getTransform();
+                if (Math.abs(now.location().x() - moved.location().x()) < 1.0) {
+                    return;
+                }
+                Thread.sleep(100);
+            }
+            fail("the spectator did not move");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            fail("interrupted while waiting for the spectator");
+        }
+    }
+
+    @Test
+    void walksAPedestrianWithTheAiController() {
+        try (var world = client.getWorld();
+             var blueprints = world.getBlueprintLibrary()) {
+            var location = world.getRandomLocationFromNavigation();
+            assertTrue(location.isPresent());
+
+            var walkerBlueprint = blueprints.find("walker.pedestrian.0001");
+            var controllerBlueprint = blueprints.find("controller.ai.walker");
+            assertNotNull(walkerBlueprint);
+            assertNotNull(controllerBlueprint);
+
+            try (var walker = world.trySpawnWalker(walkerBlueprint,
+                    new Transform(location.get(), new Rotation(0.0, 0.0, 0.0)))) {
+                assertNotNull(walker);
+
+                // The controller has to be created with the walker it
+                // drives as its parent, otherwise the server refuses to
+                // start it ("not attached to walker").
+                try (var controller = world.trySpawnWalkerController(controllerBlueprint,
+                        walker.getTransform(), walker)) {
+                    assertNotNull(controller);
+
+                    var driven = controller.getWalker();
+                    assertNotNull(driven);
+                    assertEquals(walker.getId(), driven.getId());
+
+                    // The walker only joins the navigation mesh when the
+                    // controller starts, so the speed and the target
+                    // come after start().
+                    controller.start();
+                    controller.setMaxSpeed(1.4f);
+
+                    var destination = world.getRandomLocationFromNavigation();
+                    assertTrue(destination.isPresent());
+                    controller.goToLocation(destination.get());
+                }
+            }
+        }
+    }
+
+    @Test
+    void listsTheMapsAndTheVersionOfTheServer() {
+        var maps = client.getAvailableMaps();
+
+        assertFalse(maps.isEmpty());
+        assertTrue(maps.stream().anyMatch(map -> map.contains("Town")));
+        assertNotNull(client.getServerVersion());
+        assertNotNull(client.getClientVersion());
+    }
+
+    @Test
+    void readsAnActorOfTheWorldByItsId() {
+        try (var world = client.getWorld();
+             var actors = world.getActors()) {
+            assertTrue(actors.size() > 0);
+
+            var id = actors.get(0).getId();
+            try (var actor = world.getActor(id)) {
+                assertNotNull(actor);
+                assertEquals(id, actor.getId());
+            }
+
+            assertNull(world.getActor(999_999L));
         }
     }
 

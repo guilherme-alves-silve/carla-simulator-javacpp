@@ -44,6 +44,7 @@ namespace carla {
         class Map;
         class Sensor;
         class Walker;
+        class WalkerAIController;
         class Waypoint;
         class World;
     } // namespace client
@@ -84,6 +85,19 @@ struct RotationValue {
 struct TransformValue {
   LocationValue location; ///< World location component.
   RotationValue rotation; ///< Orientation component.
+};
+
+/**
+ * @brief Plain-old-data 3D vector used as a JNI argument type.
+ *
+ * It carries the velocities, the accelerations and the bounding boxes
+ * of the actors. The coordinates are in meters (or meters per second),
+ * in the CARLA world frame: `+x` is forward, `+y` is right, `+z` is up.
+ */
+struct Vector3DValue {
+  double x; ///< Forward component.
+  double y; ///< Right component.
+  double z; ///< Up component.
 };
 
 /**
@@ -264,6 +278,19 @@ public:
   /// Configures whether the replayer should ignore the spectator.
   void SetReplayerIgnoreSpectator(bool ignore_spectator) const;
 
+  /**
+   * @brief Lists the maps the server can load.
+   *
+   * @return a heap-allocated `StringListHandle` owned by the caller.
+   */
+  class StringListHandle *GetAvailableMaps() const;
+
+  /// @return the version of the simulator the client is talking to.
+  std::string GetServerVersion() const;
+
+  /// @return the version of the client library itself.
+  std::string GetClientVersion() const;
+
 private:
   std::unique_ptr<carla::client::Client> client_;
 };
@@ -295,6 +322,29 @@ public:
 
   /// @return a heap-allocated `TransformListHandle` owned by the caller.
   class TransformListHandle *GetSpawnPoints() const;
+
+  /**
+   * @brief Returns the spectator actor.
+   *
+   * The spectator is the camera of the simulator window. It is a
+   * regular actor, registered by the server under the type id
+   * `spectator`, and it can be moved with
+   * `ActorHandle::SetTransform`. The id is assigned by the server, so
+   * it is not always `0`; in CARLA 0.9.16 a fresh town gives it the
+   * first free id.
+   *
+   * @return a heap-allocated `ActorHandle` owned by the caller.
+   */
+  class ActorHandle *GetSpectator() const;
+
+  /**
+   * @brief Returns a single actor by its id.
+   *
+   * @param actor_id the id of the actor.
+   * @return a heap-allocated `ActorHandle` owned by the caller, or
+   *         `nullptr` when the server has no actor with that id.
+   */
+  class ActorHandle *GetActor(uint64_t actor_id) const;
 
   /// @return the active simulation settings.
   WorldSettingsValue GetSettings() const;
@@ -369,6 +419,34 @@ public:
    */
   class ActorHandle *TrySpawnActor(const class BlueprintHandle &blueprint,
                                    const TransformValue &transform) const;
+
+  /**
+   * @brief Spawns an actor from a blueprint with `parent` as its
+   *        parent actor.
+   *
+   * Some blueprints only work when the actor is created with a
+   * parent. The walker AI controller (`controller.ai.walker`) is the
+   * canonical example: the server refuses to start a controller that
+   * is not attached to the walker it drives.
+   *
+   * @param parent the parent actor; it is not owned by the caller.
+   * @return a heap-allocated `ActorHandle` owned by the caller.
+   * @throws std::runtime_error if the server rejects the spawn.
+   */
+  class ActorHandle *SpawnActorWithParent(const class BlueprintHandle &blueprint,
+                                          const TransformValue &transform,
+                                          const class ActorHandle &parent) const;
+
+  /**
+   * @brief Same as @ref SpawnActorWithParent, but returns `nullptr`
+   *        instead of throwing when the server refuses the spawn.
+   *
+   * @return a heap-allocated `ActorHandle` owned by the caller,
+   *         or `nullptr` when the server refused the spawn.
+   */
+  class ActorHandle *TrySpawnActorWithParent(const class BlueprintHandle &blueprint,
+                                             const TransformValue &transform,
+                                             const class ActorHandle &parent) const;
 
   /**
    * @brief Spawns an RGB camera sensor attached to `parent`.
@@ -674,6 +752,53 @@ public:
   std::string GetTypeId() const;
   /// @return the actor's current world transform.
   TransformValue GetTransform() const;
+
+  /**
+   * @brief Returns the parent of the actor.
+   *
+   * The parent is the actor passed at spawn time, the one the server
+   * reports as the parent in the actor description.
+   *
+   * @return a heap-allocated `ActorHandle` owned by the caller, or
+   *         `nullptr` when the actor has no parent.
+   */
+  class ActorHandle *GetParent() const;
+
+  /**
+   * @brief Moves the actor to the given world transform.
+   *
+   * @param transform the new location and orientation.
+   */
+  void SetTransform(const TransformValue &transform);
+
+  /**
+   * @brief Moves the actor to the given world location.
+   *
+   * @param location the new location; the orientation is kept.
+   */
+  void SetLocation(const LocationValue &location);
+
+  /// @return the current velocity of the actor, in m/s.
+  Vector3DValue GetVelocity() const;
+  /// @return the current angular velocity of the actor, in rad/s.
+  Vector3DValue GetAngularVelocity() const;
+  /// @return the current acceleration of the actor, in m/s^2.
+  Vector3DValue GetAcceleration() const;
+
+  /**
+   * @brief Enables or disables the physics simulation of the actor.
+   *
+   * @param enabled when `true`, the physics engine moves the actor.
+   */
+  void SetSimulatePhysics(bool enabled);
+
+  /// @return whether the actor is alive on the server.
+  bool IsAlive() const;
+  /// @return whether the actor is dormant, that is, not being simulated.
+  bool IsDormant() const;
+  /// @return whether the actor is active, that is, being simulated.
+  bool IsActive() const;
+
   /// @return `true` if the server confirmed the destruction.
   bool Destroy() const;
   /// Toggles autopilot, talking to the traffic manager on @p traffic_manager_port.
@@ -711,6 +836,37 @@ public:
   float GetWalkerControlSpeed() const;
   /// @return whether the last walker control command was a jump.
   bool GetWalkerControlJump() const;
+
+  /**
+   * @brief Starts the AI controller of a walker.
+   *
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void StartWalkerController();
+
+  /**
+   * @brief Stops the AI controller of a walker.
+   *
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void StopWalkerController();
+
+  /**
+   * @brief Sends the AI controller of a walker to a location.
+   *
+   * @param destination the world location to walk to.
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void GoToLocationWalkerController(const LocationValue &destination);
+
+  /**
+   * @brief Sets the maximum walking speed of the AI controller.
+   *
+   * @param max_speed the speed limit, in m/s.
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void SetWalkerControllerMaxSpeed(float max_speed);
+
   /// @return a const reference to the underlying CARLA actor.
   const carla::SharedPtr<carla::client::Actor> &Get() const;
 
@@ -733,6 +889,26 @@ public:
 
 private:
   std::vector<TransformValue> transforms_;
+};
+
+/**
+ * @brief Owning handle to a list of strings.
+ *
+ * It carries the names of the maps the server can load, among other
+ * things.
+ */
+class StringListHandle {
+public:
+  explicit StringListHandle(std::vector<std::string> values);
+  ~StringListHandle();
+
+  /// @return the number of strings in the list.
+  size_t Size() const;
+  /// @return the string at the given index, empty when out of range.
+  std::string Get(size_t index) const;
+
+private:
+  std::vector<std::string> values_;
 };
 
 /**
@@ -1025,6 +1201,7 @@ void DeleteBlueprintHandle(BlueprintHandle *handle);
 void DeleteActorHandle(ActorHandle *handle);
 void DeleteActorListHandle(ActorListHandle *handle);
 void DeleteTransformListHandle(TransformListHandle *handle);
+void DeleteStringListHandle(StringListHandle *handle);
 void DeleteCameraSensorHandle(CameraSensorHandle *handle);
 void DeleteCameraImageHandle(CameraImageHandle *handle);
 void DeleteCollisionSensorHandle(CollisionSensorHandle *handle);

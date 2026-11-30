@@ -279,6 +279,27 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
     }
 
     /**
+     * Spawns an actor with {@code parent} as its parent actor.
+     *
+     * <p>The parent is the actor the new one follows around. Some
+     * blueprints only work when the actor is created with a parent: the
+     * walker AI controller ({@code controller.ai.walker}) is the
+     * canonical example, because the server refuses to start a
+     * controller that is not attached to the walker it drives.</p>
+     *
+     * @param blueprint blueprint describing the actor type.
+     * @param transform initial world transform.
+     * @param parent the parent actor; it is not owned by the caller.
+     * @return a new {@link Actor} bound to the spawned native actor.
+     * @throws CarlaException if the world is already closed or the
+     *                        spawn fails.
+     */
+    public Actor spawnActor(Blueprint blueprint, Transform transform, Actor parent) {
+        return new Actor(handle()
+                .SpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle()));
+    }
+
+    /**
      * Attempts to spawn an actor, returning {@code null} instead of
      * throwing when the spawn fails.
      *
@@ -290,6 +311,24 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     public Actor trySpawnActor(Blueprint blueprint, Transform transform) {
         var actor = handle().TrySpawnActor(blueprint.handle(), transform.toNative());
+        return actor == null || actor.isNull() ? null : new Actor(actor);
+    }
+
+    /**
+     * Attempts to spawn an actor with {@code parent} as its parent
+     * actor, returning {@code null} instead of throwing when the spawn
+     * fails.
+     *
+     * @param blueprint blueprint describing the actor type.
+     * @param transform initial world transform.
+     * @param parent the parent actor; it is not owned by the caller.
+     * @return the new {@link Actor}, or {@code null} if the server
+     *         rejected the spawn.
+     * @throws CarlaException if the world is already closed.
+     */
+    public Actor trySpawnActor(Blueprint blueprint, Transform transform, Actor parent) {
+        var actor = handle()
+                .TrySpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle());
         return actor == null || actor.isNull() ? null : new Actor(actor);
     }
 
@@ -360,6 +399,103 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
     public Walker trySpawnWalker(Blueprint blueprint, Transform transform) {
         var actor = handle().TrySpawnActor(blueprint.handle(), transform.toNative());
         return actor == null || actor.isNull() ? null : new Walker(actor);
+    }
+
+    /**
+     * Spawns the AI controller of a pedestrian.
+     *
+     * <p>The controller is the agent that walks the pedestrian along
+     * the sidewalks by itself. The blueprint is the one of the server,
+     * {@code controller.ai.walker}, and the controller <em>must</em> be
+     * created with the walker it drives as its parent — the server
+     * refuses to start a controller that is not attached to a
+     * walker:</p>
+     *
+     * <pre>{@code
+     * var blueprint = world.getBlueprintLibrary().find("controller.ai.walker");
+     * try (var walker = world.spawnWalker(walkerBlueprint, transform);
+     *      var controller = world.spawnWalkerController(blueprint, transform, walker)) {
+     *     controller.setMaxSpeed(1.4f);
+     *     controller.start();
+     *     controller.goToLocation(destination);
+     * }
+     * }</pre>
+     *
+     * <p>The controller does nothing until it is started, and it is the
+     * controller that moves the walker: the walker itself does not
+     * receive any walking command.</p>
+     *
+     * @param blueprint controller blueprint
+     *                  ({@code controller.ai.walker}).
+     * @param transform initial transform of the controller.
+     * @param parent the walker the controller drives; it is not owned by
+     *               the caller.
+     * @return a new {@link WalkerController}.
+     * @throws CarlaException if the world is already closed or the spawn
+     *                        fails.
+     */
+    public WalkerController spawnWalkerController(Blueprint blueprint, Transform transform, Actor parent) {
+        return new WalkerController(handle()
+                .SpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle()));
+    }
+
+    /**
+     * Attempts to spawn the AI controller of a pedestrian, returning
+     * {@code null} when the server refuses the spawn.
+     *
+     * @param blueprint controller blueprint
+     *                  ({@code controller.ai.walker}).
+     * @param transform initial transform of the controller.
+     * @param parent the walker the controller drives; it is not owned by
+     *               the caller.
+     * @return the new {@link WalkerController}, or {@code null} if the
+     *         server rejected the spawn.
+     * @throws CarlaException if the world is already closed.
+     */
+    public WalkerController trySpawnWalkerController(Blueprint blueprint, Transform transform, Actor parent) {
+        var actor = handle()
+                .TrySpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle());
+        return actor == null || actor.isNull() ? null : new WalkerController(actor);
+    }
+
+    /**
+     * Returns the spectator actor, the camera of the simulator window.
+     *
+     * <p>The spectator is a regular actor, registered by the server
+     * under the type id {@code spectator}, and it can be moved with
+     * {@link Actor#setTransform(Transform)}:</p>
+     *
+     * <pre>{@code
+     * try (var spectator = world.getSpectator()) {
+     *     spectator.setTransform(new Transform(location, rotation));
+     * }
+     * }</pre>
+     *
+     * <p>Its id is assigned by the server, so do not assume it is
+     * {@code 0}: in CARLA 0.9.16 a fresh town gives it the first free
+     * id, {@code 1}.</p>
+     *
+     * @return a new {@link Actor} bound to the spectator.
+     * @throws CarlaException if the world is already closed or the server
+     *                        has no spectator.
+     */
+    public Actor getSpectator() {
+        var actor = handle().GetSpectator();
+        return actor == null || actor.isNull() ? null : new Actor(actor);
+    }
+
+    /**
+     * Returns a single actor of the world by its id.
+     *
+     * @param id the id of the actor, as returned by
+     *           {@link Actor#getId()}.
+     * @return a new {@link Actor} bound to the actor, or {@code null}
+     *         when the world has no actor with that id.
+     * @throws CarlaException if the world is already closed.
+     */
+    public Actor getActor(long id) {
+        var actor = handle().GetActor(id);
+        return actor == null || actor.isNull() ? null : new Actor(actor);
     }
 
     /**

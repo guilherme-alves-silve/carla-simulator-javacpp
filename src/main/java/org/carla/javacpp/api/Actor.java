@@ -56,6 +56,23 @@ public class Actor extends NativeHandle<CarlaNative.ActorHandle> {
     }
 
     /**
+     * Returns the parent of the actor, the one it was spawned with.
+     *
+     * <p>A parent is an actor the new one follows around: the camera
+     * of a rig, the sensor of a vehicle, the walker driven by an AI
+     * controller. The parent is reported by the server, so this is the
+     * authoritative answer to "who drives this actor".</p>
+     *
+     * @return the parent actor, or {@code null} when the actor has no
+     *         parent.
+     * @throws CarlaException if the actor is already closed.
+     */
+    public Actor getParent() {
+        var parent = handle().GetParent();
+        return parent == null || parent.isNull() ? null : new Actor(parent);
+    }
+
+    /**
      * Returns the current world location of the actor.
      *
      * <p>This is a convenience shortcut for
@@ -68,6 +85,118 @@ public class Actor extends NativeHandle<CarlaNative.ActorHandle> {
      */
     public Location getLocation() {
         return getTransform().location();
+    }
+
+    /**
+     * Moves the actor to the given world transform.
+     *
+     * <p>The change is applied by the server on the next tick. It is
+     * the way the spectator camera is moved, and the way an actor is
+     * teleported in a scripted scenario.</p>
+     *
+     * @param transform the new pose of the actor; must be non-null.
+     * @throws CarlaException          if the actor is already closed.
+     * @throws IllegalArgumentException if {@code transform} is
+     *                                  {@code null}.
+     */
+    public void setTransform(Transform transform) {
+        if (null == transform) {
+            throw new IllegalArgumentException("transform cannot be null");
+        }
+        handle().SetTransform(transform.toNative());
+    }
+
+    /**
+     * Moves the actor to the given world location, keeping its
+     * orientation.
+     *
+     * @param location the new location of the actor; must be non-null.
+     * @throws CarlaException          if the actor is already closed.
+     * @throws IllegalArgumentException if {@code location} is
+     *                                  {@code null}.
+     */
+    public void setLocation(Location location) {
+        if (null == location) {
+            throw new IllegalArgumentException("location cannot be null");
+        }
+        handle().SetLocation(location.toNative());
+    }
+
+    /**
+     * Returns the current velocity of the actor.
+     *
+     * @return the velocity, in m/s.
+     * @throws CarlaException if the actor is already closed.
+     */
+    public Vector3D getVelocity() {
+        return Vector3D.fromNative(handle().GetVelocity());
+    }
+
+    /**
+     * Returns the current angular velocity of the actor.
+     *
+     * @return the angular velocity, in rad/s.
+     * @throws CarlaException if the actor is already closed.
+     */
+    public Vector3D getAngularVelocity() {
+        return Vector3D.fromNative(handle().GetAngularVelocity());
+    }
+
+    /**
+     * Returns the current acceleration of the actor.
+     *
+     * @return the acceleration, in m/s².
+     * @throws CarlaException if the actor is already closed.
+     */
+    public Vector3D getAcceleration() {
+        return Vector3D.fromNative(handle().GetAcceleration());
+    }
+
+    /**
+     * Enables or disables the physics simulation of the actor.
+     *
+     * <p>With the physics disabled the actor is moved only by the
+     * commands the client sends, which is what the traffic manager and
+     * the scripted scenarios need.</p>
+     *
+     * @param enabled when {@code true}, the physics engine moves the
+     *                actor.
+     * @throws CarlaException if the actor is already closed.
+     */
+    public void setSimulatePhysics(boolean enabled) {
+        handle().SetSimulatePhysics(enabled);
+    }
+
+    /**
+     * Returns whether the actor is alive on the server.
+     *
+     * @return {@code true} while the actor has not been destroyed.
+     * @throws CarlaException if the actor is already closed.
+     */
+    public boolean isAlive() {
+        return handle().IsAlive();
+    }
+
+    /**
+     * Returns whether the actor is dormant, that is, not being
+     * simulated by the server.
+     *
+     * @return {@code true} when the actor is dormant.
+     * @throws CarlaException if the actor is already closed.
+     */
+    public boolean isDormant() {
+        return handle().IsDormant();
+    }
+
+    /**
+     * Returns whether the actor is active, that is, being simulated by
+     * the server.
+     *
+     * @return {@code true} when the actor is active.
+     * @throws CarlaException if the actor is already closed.
+     */
+    public boolean isActive() {
+        return handle().IsActive();
     }
 
     /**
