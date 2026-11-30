@@ -239,9 +239,16 @@ BlueprintLibraryHandle *WorldHandle::GetBlueprintLibrary() const {
 }
 
 ActorListHandle *WorldHandle::GetActors() const {
+  // The list returned by the client is owned by a temporary shared pointer:
+  // it has to be kept alive while it is walked, or the loop reads freed
+  // memory and the snapshot comes back empty.
+  const auto actor_list = world_->GetActors();
   std::vector<carla::SharedPtr<carla::client::Actor>> actors;
-  for (auto &&actor : *world_->GetActors()) {
-    actors.push_back(actor);
+  if (actor_list) {
+    actors.reserve(actor_list->size());
+    for (const auto &actor : *actor_list) {
+      actors.push_back(actor);
+    }
   }
   return new ActorListHandle(std::move(actors));
 }
