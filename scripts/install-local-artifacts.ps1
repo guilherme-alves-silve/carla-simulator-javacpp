@@ -1,5 +1,30 @@
+<#
+.SYNOPSIS
+    Installs the built artifacts into the local Maven repository.
+
+.DESCRIPTION
+    Installs the main JAR and the native JAR of the current version
+    under the same coordinates the project is published with, so a
+    project that depends on carla-simulator-javacpp can resolve it
+    from the local repository.
+
+    The version is read from the POM, and the artifacts are taken from
+    jars/ (where the build scripts publish them) with target/ as the
+    fallback.
+
+.PARAMETER Version
+    The version to install. Defaults to the version of the POM.
+
+.PARAMETER Platform
+    Native platform classifier. Auto-detected from the host OS by
+    default; override with -Platform when installing an artifact
+    built on a different host.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File scripts/install-local-artifacts.ps1
+#>
 param(
-    [string]$Version = "0.3.0",
+    [string]$Version = "",
     # Native platform classifier. Auto-detected from the host OS by
     # default; override with -Platform when installing an artifact
     # built on a different host.
@@ -7,6 +32,25 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+$root = Resolve-Path (Join-Path $PSScriptRoot "..")
+$pomPath = Join-Path $root "pom.xml"
+
+# ---------------------------------------------------------------------------
+# 1. the version, read from the POM so it can never drift from the build
+# ---------------------------------------------------------------------------
+
+if ([string]::IsNullOrEmpty($Version)) {
+    $pom = Get-Content $pomPath -Raw
+    if ($pom -notmatch '(?s)<artifactId>\s*carla-simulator-javacpp\s*</artifactId>\s*<version>\s*([^<\s]+)\s*</version>') {
+        throw "Could not read the project version from $pomPath"
+    }
+    $Version = $Matches[1]
+}
+
+# ---------------------------------------------------------------------------
+# 2. the platform classifier, derived from the host OS
+# ---------------------------------------------------------------------------
 
 if ([string]::IsNullOrEmpty($Platform)) {
     $isWindows = ($null -ne $IsWindows -and $IsWindows) `
@@ -26,29 +70,42 @@ if ([string]::IsNullOrEmpty($Platform)) {
     }
 }
 
-$root = Resolve-Path (Join-Path $PSScriptRoot "..")
-$jar = Join-Path $root "target\carla-simulator-javacpp-$Version.jar"
-$nativeJar = Join-Path $root "target\carla-simulator-javacpp-$Version-$Platform.jar"
+# ---------------------------------------------------------------------------
+# 3. the artifacts: jars/ first (what the build scripts publish), then target/
+# ---------------------------------------------------------------------------
 
-if (-not (Test-Path $jar)) {
-    throw "Main JAR not found: $jar. Run the native package build first."
+$groupId = "io.github.guilherme-alves-silve"
+$artifactId = "carla-simulator-javacpp"
+
+function Find-Artifact([string]$name) {
+    foreach ($folder in @("jars", "target")) {
+        $candidate = Join-Path $root "$folder\$name"
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+    throw "Artifact not found: $name (looked in jars/ and target/). Run the build first."
 }
 
-if (-not (Test-Path $nativeJar)) {
-    throw "Native JAR not found: $nativeJar. Run the native package build first."
-}
+$jar = Find-Artifact "$artifactId-$Version.jar"
+$nativeJar = Find-Artifact "$artifactId-$Version-$Platform.jar"
 
-mvn install:install-file `
+Write-Host "Installing $groupId`:$artifactId`:$Version"
+Write-Host "  main   : $jar"
+Write-Host "  native : $nativeJar"
+Write-Host ""
+
+mvn -f "$pomPath" install:install-file `
     "-Dfile=$jar" `
-    "-DgroupId=org.carla" `
-    "-DartifactId=carla-simulator-javacpp" `
+    "-DgroupId=$groupId" `
+    "-DartifactId=$artifactId" `
     "-Dversion=$Version" `
     "-Dpackaging=jar"
 
-mvn install:install-file `
+mvn -f "$pomPath" install:install-file `
     "-Dfile=$nativeJar" `
-    "-DgroupId=org.carla" `
-    "-DartifactId=carla-simulator-javacpp" `
+    "-DgroupId=$groupId" `
+    "-DartifactId=$artifactId" `
     "-Dversion=$Version" `
     "-Dclassifier=$Platform" `
     "-Dpackaging=jar"
