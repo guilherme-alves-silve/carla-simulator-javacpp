@@ -48,7 +48,7 @@ import java.util.Locale;
  * polyline with a pure pursuit controller, so the car really turns right
  * instead of guessing with the steering.</p>
  */
-public final class LateralOffsetAnimation {
+public final class CarlaLateralOffsetAnimation {
 
     private static final double CAMERA_HEIGHT = 25.0;
     private static final int WIDTH = 900;
@@ -76,7 +76,7 @@ public final class LateralOffsetAnimation {
         }
     }
 
-    private LateralOffsetAnimation() {
+    private CarlaLateralOffsetAnimation() {
     }
 
     // ---- the lateral offset, same computation as GlobalRoutePlanner -------

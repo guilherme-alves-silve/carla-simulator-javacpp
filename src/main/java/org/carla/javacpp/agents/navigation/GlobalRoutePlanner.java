@@ -159,7 +159,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
      * @throws IllegalArgumentException if {@code samplingResolution}
      *                                  is not strictly positive
      */
-    public GlobalRoutePlanner(Map map, double samplingResolution) {
+    public GlobalRoutePlanner(org.carla.javacpp.api.Map map, double samplingResolution) {
         Objects.requireNonNull(map, "map");
         if (!(samplingResolution > 0.0)) {
             throw new IllegalArgumentException(
