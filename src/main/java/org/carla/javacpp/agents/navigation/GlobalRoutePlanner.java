@@ -1,6 +1,7 @@
 package org.carla.javacpp.agents.navigation;
 
 import org.carla.javacpp.api.Location;
+import org.carla.javacpp.api.Map;
 import org.carla.javacpp.api.Waypoint;
 
 import java.util.ArrayList;
@@ -159,7 +160,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
      * @throws IllegalArgumentException if {@code samplingResolution}
      *                                  is not strictly positive
      */
-    public GlobalRoutePlanner(org.carla.javacpp.api.Map map, double samplingResolution) {
+    public GlobalRoutePlanner(Map map, double samplingResolution) {
         Objects.requireNonNull(map, "map");
         if (!(samplingResolution > 0.0)) {
             throw new IllegalArgumentException(
