@@ -331,6 +331,48 @@ The integration tests live under:
 src/integration-test/java
 ```
 
+### Tests with Testcontainers
+
+The tests that need no simulator on the host live under:
+
+```text
+src/container-test/java
+```
+
+They start the official CARLA image as a container with Testcontainers
+and talk to it through the mapped port:
+
+```powershell
+mvn -Pnative -Pcontainer-tests verify
+```
+
+- The image is `carlasim/carla:0.9.16`, the version the project
+  targets. It is pulled on the first run (about 8.6 GB) and reused
+  afterwards.
+- The simulator renders with the GPU: the container is started with the
+  `nvidia` runtime when the Docker daemon has it. Otherwise it renders
+  with the software Vulkan of the image, which is slower but works. Use
+  `-Dcarla.container.runtime=<runtime>` to force a runtime, or an empty
+  value to use the default runtime of the daemon.
+- `-Dcarla.container.image=<image>` changes the image.
+- Without Docker the tests are skipped instead of failing.
+
+The server of the image renders offscreen, so the container is started
+with `-RenderOffScreen` and without sound.
+
+The client of CARLA always looks for the streaming server on the port
+2001 of the host (and the second client on the port 2002), whatever the
+port of the RPC is, and the world is delivered through that connection.
+The container therefore publishes the two ports of the streaming on the
+same numbers of the host, and they have to be free. The RPC keeps a
+random port.
+
+The port is open a little before the RPC server answers, so the wait
+strategy probes the server with the CARLA client itself, with a timeout
+of fifteen minutes. The first frame of the server takes a while to be
+rendered when it has no GPU, so the client of the tests waits two
+minutes for the world.
+
 ## Directly Included CARLA Headers
 
 The bridge directly includes only:

@@ -292,9 +292,9 @@ try (var client = new Client("localhost", 2000)) {
 
 ## Gotchas
 
-Three behaviours of the bridge are worth knowing before writing code
+Four behaviours of the bridge are worth knowing before writing code
 against it — all of them were found while recording the animations
-above:
+above and running the container tests:
 
 - **The state of an actor is read from the last frame the client
   received.** A vehicle that was just spawned is not part of that frame
@@ -314,6 +314,14 @@ above:
   projects the origin onto the road network and works from there. The
   first leg of the route is not necessarily the direction the origin
   was facing.
+
+- **The client always looks for the streaming server on the port 2001
+  of the host**, whatever the port of the RPC is, and the second client
+  on the port 2002. The world is delivered through that streaming
+  connection: if it is not reachable, `client.getWorld()` times out
+  even though the RPC answers. A container has to publish those two
+  ports on the same numbers of the host — which is what the
+  `container-tests` profile does.
 
 ## Prerequisites to build from source
 
@@ -610,6 +618,7 @@ requires explicit profiles.
 | `mvn -Pnative -Pintegration-tests verify` | All unit tests + native-bridge round-trip tests (`ValueTypesIT`, `WorldSettingsIT`, `WeatherParametersIT`) + CARLA integration tests (`CarlaConnectionIT`, `CarlaSpawnSensorIT`) | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR`; CARLA simulator running on `localhost:2000` |
 | `mvn -Pnative test` | All unit tests + native-bridge round-trip tests (no CARLA tests) | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR` |
 | `mvn -Pintegration-tests verify` | All unit tests + CARLA integration tests (no native marshalling tests, so the `.dll` is never built) | CARLA simulator running on `localhost:2000` |
+| `mvn -Pnative -Pcontainer-tests verify` | The container integration tests (`CarlaContainerIT`) — the same API, against a CARLA server started as a container | Docker and an NVIDIA GPU; the `carlasim/carla:0.9.16` image (~8.6 GB, pulled on the first run) |
 
 The native-bridge round-trip tests live under
 `src/integration-test/java/` because they pull in the
@@ -627,6 +636,34 @@ their `*IT` counterparts in `src/integration-test/java/`. They
 are kept so package-private references from other test files
 keep compiling without churn; new native-touching tests should
 be added as `*IT` classes.
+
+### Tests with Testcontainers
+
+`src/container-test/java/` holds the tests that need no simulator on the
+host: Testcontainers starts the official CARLA image and the tests talk
+to it through the mapped port.
+
+```bash
+mvn -Pnative -Pcontainer-tests verify
+```
+
+- The image is `carlasim/carla:0.9.16`, the exact version the project
+  targets. It is pulled on the first run (~8.6 GB) and then reused.
+- The simulator renders with the GPU: the container is started with the
+  `nvidia` runtime when the Docker daemon has it. Otherwise it renders
+  with the software Vulkan of the image, which is slower but works.
+  Use `-Dcarla.container.runtime=<runtime>` to force a runtime, or an
+  empty value to use the default runtime of the daemon.
+- The container renders offscreen (`-RenderOffScreen`) and without sound,
+  and the ports 2001 and 2002 of the host are published on the same
+  numbers of the container: the client of CARLA always looks for the
+  streaming there (see the gotchas above). They have to be free.
+- `-Dcarla.container.image=<image>` changes the image.
+- Without Docker the tests are skipped instead of failing.
+
+The tests cover the connection, the map, the topology, the route
+planner, the spawn of a vehicle (including the frame the client reads
+the actors from) and the spawn of a walker.
 
 ## Project Files
 

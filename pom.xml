@@ -53,6 +53,7 @@
         <assertj.version>3.27.7</assertj.version>
         <failsafe.version>3.2.5</failsafe.version>
         <build-helper.version>3.5.0</build-helper.version>
+        <testcontainers.version>2.0.5</testcontainers.version>
         <maven.javadoc.version>3.7.0</maven.javadoc.version>
         <os-maven-plugin.version>1.7.1</os-maven-plugin.version>
         <maven.source.version>3.3.1</maven.source.version>
@@ -98,6 +99,17 @@
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>
             <version>${assertj.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!--
+          Boots a real CARLA server in a container for the integration
+          tests of the `container-tests` profile. Test scope only: the
+          published artifact does not depend on it.
+        -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <version>${testcontainers.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -315,6 +327,57 @@
                                 <configuration>
                                     <sources>
                                         <source>src/integration-test/java</source>
+                                    </sources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <version>${failsafe.version}</version>
+                        <executions>
+                            <execution>
+                                <goals>
+                                    <goal>integration-test</goal>
+                                    <goal>verify</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!--
+          Integration tests that boot a CARLA server in a container, so
+          they need no simulator running on the host:
+
+            mvn -Pnative -Pcontainer-tests verify
+
+          The image is the official one of the version the project
+          targets (carlasim/carla:0.9.16, about 8.6 GB, pulled on the
+          first run) and can be overridden with
+          -Dcarla.container.image=<image>. The tests are skipped when
+          Docker is not available.
+        -->
+        <profile>
+            <id>container-tests</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <version>${build-helper.version}</version>
+                        <executions>
+                            <execution>
+                                <id>add-container-test-source</id>
+                                <phase>generate-test-sources</phase>
+                                <goals>
+                                    <goal>add-test-source</goal>
+                                </goals>
+                                <configuration>
+                                    <sources>
+                                        <source>src/container-test/java</source>
                                     </sources>
                                 </configuration>
                             </execution>
