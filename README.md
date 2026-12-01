@@ -480,6 +480,7 @@ clang++ smoke_test.cpp \
 | `CMAKE_MAKE_PROGRAM is not set` (Ninja) | `ninja-build` not installed | `sudo apt-get install ninja-build` |
 | `CMAKE_C_COMPILER not set` / path starts with `/Engine/...` | `$UE4_ROOT` unset or wrong in current shell | `export UE4_ROOT=~/UnrealEngine_4.26`; persist in `~/.bashrc` with the **absolute** path, not `~` |
 | Toolchain not found even with `UE4_ROOT` correct | `PATH` only has `CC`/`CXX` pointed at the toolchain, but `cmake`/other tools resolve `clang`/`ld`/`ar` via `PATH` directly | Add the toolchain's `bin/` dir to `PATH`, not just `CC`/`CXX`: `export PATH="$UE4_ROOT/Engine/Extras/.../bin:$PATH"`. Re-check this **again after `make setup`** — the SDK version directory can change or only get created at that point. |
+| `cp: cannot stat '.../CarlaDependencies/include/.'` | `CARLA_SOURCE` points at a CARLA tree where `make setup` never ran, so the CARLA dependencies package (boost, Eigen, rpclib, Recast) was never downloaded there | Point `CARLA_SOURCE` at the tree used by `scripts/build-libcarla.sh` (`~/carla-simulator/carla-source-full-0.9.16`). The script now warns instead of failing, and then names the header that is missing. |
 
 ### Output locations
 
@@ -526,6 +527,22 @@ Linux (Ubuntu 22.04, with the CARLA client SDK assembled in
 `carla-sdk/`):
 
 ```bash
+bash scripts/build-javacpp.sh
+```
+
+The Linux script assembles the SDK from the CARLA source tree, so
+`CARLA_SOURCE` has to point at a tree where `make setup` already ran:
+that is where the CARLA dependencies package lands, with the third party
+headers (boost, Eigen, rpclib, Recast) and the Linux libraries. A tree
+that never ran `make setup` has no
+`Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies`, and the script stops
+with the name of the missing header. The tree built by
+[`scripts/build-libcarla.sh`](scripts/build-libcarla.sh) is the right
+one:
+
+```bash
+export CARLA_SOURCE=~/carla-simulator/carla-source-full-0.9.16
+export CARLA_SDK=~/carla-sdk
 bash scripts/build-javacpp.sh
 ```
 

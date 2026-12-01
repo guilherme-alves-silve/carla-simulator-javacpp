@@ -55,12 +55,24 @@ if [[ "$ASSEMBLE_SDK" == "1" ]]; then
 
     echo "Copying headers..."
     cp -r "$CARLA_SOURCE/LibCarla/source/." "$SDK/include/"
-    cp -r "$CARLA_SOURCE/Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies/include/." "$SDK/include/"
+
+    # The third party headers (boost, Eigen, rpclib, Recast, OSM) live
+    # in the CARLA dependencies package, which "make setup" downloads
+    # into Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies. A tree that
+    # never ran "make setup" does not have it, so the copy is optional
+    # here: the check below says what is missing when it matters.
+    DEPENDENCIES="$CARLA_SOURCE/Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies"
+    if [[ -d "$DEPENDENCIES/include" ]]; then
+        cp -r "$DEPENDENCIES/include/." "$SDK/include/"
+    else
+        echo "warning: $DEPENDENCIES/include not found, the third party headers were not copied" >&2
+        echo "         run 'make setup' in $CARLA_SOURCE to download them" >&2
+    fi
 
     echo "Copying libraries..."
     find "$CARLA_SOURCE/PythonAPI/carla/dependencies/lib" -maxdepth 1 \
         \( -name "*.a" -o -name "*.so*" \) -exec cp -f {} "$SDK/lib/" \; 2>/dev/null || true
-    find "$CARLA_SOURCE/Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies/lib" -maxdepth 1 \
+    find "$DEPENDENCIES/lib" -maxdepth 1 \
         \( -name "*.a" -o -name "*.so*" \) -exec cp -f {} "$SDK/lib/" \; 2>/dev/null || true
 
     echo "Searching shared objects (.so)..."
@@ -77,6 +89,21 @@ fi
 for dir in "$SDK/include" "$SDK/lib"; do
     if [[ ! -d "$dir" ]]; then
         echo "CARLA SDK folder not found: $dir (set CARLA_SDK)" >&2
+        exit 1
+    fi
+done
+
+# The compile needs the headers of the client and of the third party
+# dependencies. When one of them is missing the C++ compiler fails with
+# an error that says nothing about where they come from, so the check is
+# here: it names the header and the command that provides it.
+for header in carla/client/Client.h boost/version.hpp Eigen/Core; do
+    if [[ ! -e "$SDK/include/$header" ]]; then
+        echo "Missing header in the SDK: $SDK/include/$header" >&2
+        echo "The third party headers (boost, Eigen, rpclib, Recast) come from the" >&2
+        echo "CARLA dependencies package, downloaded by 'make setup' in the CARLA" >&2
+        echo "source tree. Point CARLA_SOURCE at a tree that has it:" >&2
+        echo "  Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies/include" >&2
         exit 1
     fi
 done
