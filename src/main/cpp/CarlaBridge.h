@@ -41,6 +41,7 @@ namespace carla {
         class BlueprintLibrary;
         class ActorBlueprint;
         class Client;
+        class DebugHelper;
         class Map;
         class Sensor;
         class Walker;
@@ -346,6 +347,17 @@ public:
    */
   class ActorHandle *GetActor(uint64_t actor_id) const;
 
+  /**
+   * @brief Returns the debug helper of the world.
+   *
+   * The helper draws shapes and strings in the world of the
+   * simulator. The drawing happens on the server, so it shows up in
+   * the window of the simulator and not in the images of the sensors.
+   *
+   * @return a heap-allocated `DebugHelperHandle` owned by the caller.
+   */
+  class DebugHelperHandle *MakeDebugHelper() const;
+
   /// @return the active simulation settings.
   WorldSettingsValue GetSettings() const;
 
@@ -486,6 +498,129 @@ public:
 
 private:
   std::unique_ptr<carla::client::World> world_;
+};
+
+/**
+ * @brief Owning handle to the debug helper of a world.
+ *
+ * The helper sends the shapes to the server, which draws them in the
+ * world of the simulator: a point, a line, an arrow or a string of
+ * text. The Java wrapper `org.carla.javacpp.api.DebugHelper` holds a
+ * pointer to an instance of this class and calls
+ * `DeleteDebugHelperHandle` to release it.
+ */
+class DebugHelperHandle {
+public:
+  /**
+   * @brief Wraps a debug helper of the client SDK.
+   *
+   * @param helper the helper to own; it keeps the connection to the
+   *               episode of the world it came from.
+   */
+  explicit DebugHelperHandle(carla::client::DebugHelper helper);
+  ~DebugHelperHandle();
+
+  /**
+   * @brief Draws a point in the world.
+   *
+   * @param location         where to draw it, in world coordinates.
+   * @param size             size of the point, in meters.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the point stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the point survives the end of
+   *                         its life time.
+   */
+  void DrawPoint(const LocationValue &location,
+                 float size,
+                 int r,
+                 int g,
+                 int b,
+                 float life_time,
+                 bool persistent_lines);
+
+  /**
+   * @brief Draws a line between two points of the world.
+   *
+   * @param begin            start of the line, in world coordinates.
+   * @param end              end of the line, in world coordinates.
+   * @param thickness        thickness of the line, in meters.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the line stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the line survives the end of
+   *                         its life time.
+   */
+  void DrawLine(const LocationValue &begin,
+                const LocationValue &end,
+                float thickness,
+                int r,
+                int g,
+                int b,
+                float life_time,
+                bool persistent_lines);
+
+  /**
+   * @brief Draws an arrow between two points of the world.
+   *
+   * @param begin            start of the arrow, in world coordinates.
+   * @param end              end of the arrow, in world coordinates.
+   * @param thickness        thickness of the arrow, in meters.
+   * @param arrow_size       size of the head of the arrow, in meters.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the arrow stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the arrow survives the end of
+   *                         its life time.
+   */
+  void DrawArrow(const LocationValue &begin,
+                 const LocationValue &end,
+                 float thickness,
+                 float arrow_size,
+                 int r,
+                 int g,
+                 int b,
+                 float life_time,
+                 bool persistent_lines);
+
+  /**
+   * @brief Draws a string of text in the world.
+   *
+   * @param location         where to center the text, in world
+   *                         coordinates.
+   * @param text             the text to draw.
+   * @param draw_shadow      when `true`, the text casts a shadow.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the text stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the text survives the end of
+   *                         its life time.
+   */
+  void DrawString(const LocationValue &location,
+                  const std::string &text,
+                  bool draw_shadow,
+                  int r,
+                  int g,
+                  int b,
+                  float life_time,
+                  bool persistent_lines);
+
+  /// Removes every shape drawn on the server.
+  void ClearDebugShape();
+
+  /// Removes every string drawn on the server.
+  void ClearDebugString();
+
+private:
+  std::shared_ptr<carla::client::DebugHelper> helper_;
 };
 
 /**
@@ -1191,6 +1326,9 @@ private:
 /// @{
 void DeleteClientHandle(ClientHandle *handle);
 void DeleteWorldHandle(WorldHandle *handle);
+
+/// @brief Releases a debug helper handle.
+void DeleteDebugHelperHandle(DebugHelperHandle *handle);
 void DeleteMapHandle(MapHandle *handle);
 void DeleteWaypointHandle(WaypointHandle *handle);
 void DeleteWaypointListHandle(WaypointListHandle *handle);

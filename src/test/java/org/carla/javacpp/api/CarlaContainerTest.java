@@ -387,6 +387,35 @@ final class CarlaContainerTest {
         }
     }
 
+    @Test
+    void drawsShapesAndTextInTheWorld() {
+        try (var world = client.getWorld();
+             var debug = world.getDebugHelper()) {
+            var spawnPoints = world.getSpawnPoints();
+            assertFalse(spawnPoints.isEmpty());
+
+            var origin = spawnPoints.get(0).location();
+            var destination = spawnPoints.get(spawnPoints.size() - 1).location();
+
+            // The shapes are drawn by the server, so the client gets no
+            // answer back: the test is that the calls are accepted.
+            debug.drawPoint(origin, 1.0f, Color.green(), 10.0f, true);
+            debug.drawLine(origin, destination, 0.5f, Color.yellow(), 10.0f, true);
+            debug.drawArrow(origin, destination, 0.5f, 1.0f, Color.blue(), 10.0f, true);
+            debug.drawString(new Location(origin.x(), origin.y(), origin.z() + 5.0), "debug helper");
+
+            // The defaults keep the shape forever, which is the other
+            // side of the same coin.
+            debug.drawPoint(origin);
+            debug.drawLine(origin, destination);
+            debug.drawArrow(origin, destination);
+            debug.drawString(new Location(origin.x(), origin.y(), origin.z() + 8.0), "defaults");
+
+            debug.clearDebugShapes();
+            debug.clearDebugStrings();
+        }
+    }
+
     /**
      * Waits for the server to answer: the port is open a little before
      * the RPC server is ready, so the client itself is the probe.

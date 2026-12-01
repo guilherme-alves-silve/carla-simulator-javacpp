@@ -211,6 +211,9 @@ Implemented surface:
 - `World.spawnLidar(...)`
 - `World.getRandomLocationFromNavigation()`
 - `World.setPedestriansCrossFactor(float)` / `World.setPedestriansSeed(int)`
+- `World.getDebugHelper()` — draws shapes and text in the world of the simulator
+- `DebugHelper.drawPoint(...)` / `DebugHelper.drawLine(...)` / `DebugHelper.drawArrow(...)` / `DebugHelper.drawString(...)`
+- `DebugHelper.clearDebugShapes()` / `DebugHelper.clearDebugStrings()`
 - `BlueprintLibrary.filter(pattern)` / `BlueprintLibrary.find(id)`
 - `Blueprint.setAttribute(key, value)`
 - `Actor.getId()` / `Actor.getTypeId()` / `Actor.getTransform()` / `Actor.getLocation()` / `Actor.destroy()`

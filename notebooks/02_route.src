@@ -59,5 +59,35 @@ for (int i = 1; i < route.size(); i++) {
   length += Math.hypot(p.x() - q.x(), p.y() - q.y());
 }
 System.out.println(String.format(java.util.Locale.ROOT, "length = %.1f m (straight line = %.1f m)", length, bestDist));
+%%%
+// Draw the route in the window of the simulator. The shapes are drawn by
+// the SERVER, so they show up in the view of the spectator and never in
+// the images of the sensors.
+//
+// A negative life time keeps a shape on the server forever, and a
+// persistent shape survives the end of its life time: the route of a
+// previous run stays on the screen until it is cleared.
+var debug = world.getDebugHelper();
+debug.clearDebugShapes();
+debug.clearDebugStrings();
+for (var entry : route) {
+  debug.drawPoint(entry.waypoint().getTransform().location(), 0.6f, org.carla.javacpp.api.Color.green(), 120f, true);
+}
+for (int i = 1; i < route.size(); i++) {
+  debug.drawLine(route.get(i - 1).waypoint().getTransform().location(),
+                 route.get(i).waypoint().getTransform().location(),
+                 0.4f, org.carla.javacpp.api.Color.yellow(), 120f, true);
+}
+debug.drawPoint(start, 2.0f, org.carla.javacpp.api.Color.red(), 120f, true);
+debug.drawPoint(goal, 2.0f, org.carla.javacpp.api.Color.blue(), 120f, true);
+debug.drawString(new org.carla.javacpp.api.Location(start.x(), start.y(), start.z() + 4.0), "START");
+debug.drawString(new org.carla.javacpp.api.Location(goal.x(), goal.y(), goal.z() + 4.0), "GOAL");
+debug.drawString(new org.carla.javacpp.api.Location(start.x(), start.y(), start.z() + 8.0),
+    String.format(java.util.Locale.ROOT, "route: %d points, %.1f m", route.size(), length));
+System.out.println("the route is drawn in the simulator window, for 2 minutes");
+%%%
+// Cleanup. Closing the helper does not remove the shapes: they live on
+// the server until their life time ends.
 planner.close();
 topology.close();
+debug.close();

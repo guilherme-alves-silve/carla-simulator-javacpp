@@ -23,7 +23,8 @@ map. Everything marked as bound is covered by a test.
 | `Waypoint` | ids, distance, transform, junction flag, lane width, next, previous, left, right |
 | `Topology` | the segments of the road network |
 | Sensors | RGB camera, collision sensor, LIDAR, with their listeners |
-| Value types | `Location`, `Rotation`, `Transform`, `Vector3D`, `VehicleControl`, `WalkerControl`, `WorldSettings`, `WeatherParameters`, `LidarSensorOptions` |
+| Debug | the debug helper of the world: points, lines, arrows and strings of text drawn in the world of the simulator |
+| Value types | `Location`, `Rotation`, `Transform`, `Vector3D`, `VehicleControl`, `WalkerControl`, `WorldSettings`, `WeatherParameters`, `LidarSensorOptions`, `Color` |
 
 ## Still missing
 
@@ -66,6 +67,13 @@ map. Everything marked as bound is covered by a test.
 | `get_traffic_light()` / `get_traffic_light_state()` / `set_traffic_light_state()` | — | The traffic light of an actor. |
 | `semantic_tags` | — | The semantic tags of the OpenDRIVE scene. |
 
+### Debug helper
+
+| Python | C++ | Notes |
+| --- | --- | --- |
+| `draw_hud_point()` / `draw_hud_line()` / `draw_hud_arrow()` / `draw_hud_box()` | `DrawHUDPoint()` / `DrawHUDLine()` / `DrawHUDArrow()` / `DrawHUDBox()` | The HUD variants are anchored to the screen of the simulator instead of the world. |
+| `draw_box()` | `DrawBox()` | Needs the `BoundingBox` value type. |
+
 ### Gotchas of the bound API
 
 Two rules of the server are easy to trip over, and both cost a
@@ -87,6 +95,16 @@ Two rules of the server are easy to trip over, and both cost a
 The spectator is a regular actor of the world, registered under the
 type id `spectator`. The server assigns its id, so it is not always
 `0`: in CARLA 0.9.16 a fresh town gives it the first free id, `1`.
+
+**The debug shapes live on the server.** `DebugHelper.drawPoint()`,
+`drawLine()`, `drawArrow()` and `drawString()` send the shape to the
+server, which draws it in the world: it shows up in the window of the
+simulator and never in the images of the sensors. Two defaults are
+worth knowing: a negative life time (the default) keeps the shape on the
+server forever, and a persistent shape survives the end of its life
+time. Clear the shapes with `clearDebugShapes()` and
+`clearDebugStrings()` when a run starts, or the shapes of the previous
+run stay on the screen.
 
 ### Vehicle
 

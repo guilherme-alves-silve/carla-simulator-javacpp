@@ -199,6 +199,24 @@ planner over it: the route, its maneuvers and its length. The route is
 planned between the two spawn points that are the farthest apart, so it
 has maneuvers in it.
 
+The last cells draw the route **in the window of the simulator**, with
+the debug helper of the world:
+
+```java
+var debug = world.getDebugHelper();
+debug.clearDebugShapes();
+for (var entry : route) {
+    debug.drawPoint(entry.waypoint().getTransform().location(), 0.6f, Color.green(), 120f, true);
+}
+```
+
+The drawing happens on the **server**, so the route shows up in the
+view of the spectator and never in the images of the sensors. Two
+defaults are worth knowing: a negative life time keeps a shape on the
+server forever, and a persistent shape survives the end of its life
+time — so the route of a previous run stays on the screen until
+`clearDebugShapes()` is called.
+
 ### 03_pedestrians
 
 A pedestrian spawned on the navigation mesh, walked by hand with

@@ -353,6 +353,8 @@ public final class CarlaNative {
 
         public native ActorHandle GetActor(@Cast("uint64_t") long actorId);
 
+        public native DebugHelperHandle MakeDebugHelper();
+
         @ByVal
         public native WorldSettingsValue GetSettings();
 
@@ -406,6 +408,58 @@ public final class CarlaNative {
             double rotationFrequency,
             double upperFov,
             double lowerFov);
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class DebugHelperHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native void DrawPoint(
+            @ByRef LocationValue location,
+            float size,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void DrawLine(
+            @ByRef LocationValue begin,
+            @ByRef LocationValue end,
+            float thickness,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void DrawArrow(
+            @ByRef LocationValue begin,
+            @ByRef LocationValue end,
+            float thickness,
+            float arrowSize,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void DrawString(
+            @ByRef LocationValue location,
+            @StdString String text,
+            boolean drawShadow,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void ClearDebugShape();
+
+        public native void ClearDebugString();
     }
 
     @Namespace("carlajava")
@@ -745,6 +799,9 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     public static native void DeleteWorldHandle(WorldHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteDebugHelperHandle(DebugHelperHandle handle);
 
     @Namespace("carlajava")
     public static native void DeleteMapHandle(MapHandle handle);

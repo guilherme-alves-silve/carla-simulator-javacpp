@@ -107,6 +107,24 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
     }
 
     /**
+     * Returns the debug helper of this world.
+     *
+     * <p>The helper draws shapes and text in the world of the
+     * simulator: the drawing happens on the server, so it shows up in
+     * the window of the simulator and not in the images of the
+     * sensors.</p>
+     *
+     * <p>The returned helper is independent of the world and must be
+     * closed on its own.</p>
+     *
+     * @return a new {@link DebugHelper} handle.
+     * @throws CarlaException if the world is already closed.
+     */
+    public DebugHelper getDebugHelper() {
+        return new DebugHelper(handle().MakeDebugHelper());
+    }
+
+    /**
      * Returns the current simulation settings.
      *
      * @return the active {@link WorldSettings} (synchronous mode, no

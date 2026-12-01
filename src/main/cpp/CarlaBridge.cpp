@@ -25,6 +25,7 @@
 #include <carla/client/ActorBlueprint.h>
 #include <carla/client/BlueprintLibrary.h>
 #include <carla/client/Client.h>
+#include <carla/client/DebugHelper.h>
 #include <carla/client/Map.h>
 #include <carla/client/Sensor.h>
 #include <carla/client/Vehicle.h>
@@ -43,9 +44,11 @@
 #include <carla/rpc/WeatherParameters.h>
 #include <carla/sensor/SensorData.h>
 #include <carla/sensor/data/CollisionEvent.h>
+#include <carla/sensor/data/Color.h>
 #include <carla/sensor/data/Image.h>
 #include <carla/sensor/data/LidarMeasurement.h>
 
+#include <algorithm>
 #include <boost/shared_ptr.hpp>
 
 namespace carlajava {
@@ -68,6 +71,13 @@ carla::geom::Location ToCarlaLocation(const LocationValue &value) {
       static_cast<float>(value.x),
       static_cast<float>(value.y),
       static_cast<float>(value.z));
+}
+
+carla::sensor::data::Color ToCarlaColor(int r, int g, int b) {
+  return carla::sensor::data::Color(
+      static_cast<uint8_t>(std::clamp(r, 0, 255)),
+      static_cast<uint8_t>(std::clamp(g, 0, 255)),
+      static_cast<uint8_t>(std::clamp(b, 0, 255)));
 }
 
 TransformValue FromCarlaTransform(const carla::geom::Transform &transform) {
@@ -301,6 +311,10 @@ ActorHandle *WorldHandle::GetActor(uint64_t actor_id) const {
   return new ActorHandle(std::move(actor));
 }
 
+DebugHelperHandle *WorldHandle::MakeDebugHelper() const {
+  return new DebugHelperHandle(world_->MakeDebugHelper());
+}
+
 WorldSettingsValue WorldHandle::GetSettings() const {
   return FromCarlaSettings(world_->GetSettings());
 }
@@ -445,6 +459,83 @@ LidarSensorHandle *WorldHandle::SpawnLidar(const ActorHandle &parent,
     throw std::runtime_error("CARLA returned an empty lidar sensor handle");
   }
   return new LidarSensorHandle(actor);
+}
+
+DebugHelperHandle::DebugHelperHandle(carla::client::DebugHelper helper)
+    : helper_(std::make_shared<carla::client::DebugHelper>(std::move(helper))) {}
+
+DebugHelperHandle::~DebugHelperHandle() = default;
+
+void DebugHelperHandle::DrawPoint(const LocationValue &location,
+                                  float size,
+                                  int r,
+                                  int g,
+                                  int b,
+                                  float life_time,
+                                  bool persistent_lines) {
+  helper_->DrawPoint(ToCarlaLocation(location),
+                     size,
+                     ToCarlaColor(r, g, b),
+                     life_time,
+                     persistent_lines);
+}
+
+void DebugHelperHandle::DrawLine(const LocationValue &begin,
+                                 const LocationValue &end,
+                                 float thickness,
+                                 int r,
+                                 int g,
+                                 int b,
+                                 float life_time,
+                                 bool persistent_lines) {
+  helper_->DrawLine(ToCarlaLocation(begin),
+                    ToCarlaLocation(end),
+                    thickness,
+                    ToCarlaColor(r, g, b),
+                    life_time,
+                    persistent_lines);
+}
+
+void DebugHelperHandle::DrawArrow(const LocationValue &begin,
+                                  const LocationValue &end,
+                                  float thickness,
+                                  float arrow_size,
+                                  int r,
+                                  int g,
+                                  int b,
+                                  float life_time,
+                                  bool persistent_lines) {
+  helper_->DrawArrow(ToCarlaLocation(begin),
+                     ToCarlaLocation(end),
+                     thickness,
+                     arrow_size,
+                     ToCarlaColor(r, g, b),
+                     life_time,
+                     persistent_lines);
+}
+
+void DebugHelperHandle::DrawString(const LocationValue &location,
+                                   const std::string &text,
+                                   bool draw_shadow,
+                                   int r,
+                                   int g,
+                                   int b,
+                                   float life_time,
+                                   bool persistent_lines) {
+  helper_->DrawString(ToCarlaLocation(location),
+                      text,
+                      draw_shadow,
+                      ToCarlaColor(r, g, b),
+                      life_time,
+                      persistent_lines);
+}
+
+void DebugHelperHandle::ClearDebugShape() {
+  helper_->ClearDebugShape();
+}
+
+void DebugHelperHandle::ClearDebugString() {
+  helper_->ClearDebugString();
 }
 
 MapHandle::MapHandle(carla::SharedPtr<carla::client::Map> map)
@@ -1212,6 +1303,10 @@ void DeleteClientHandle(ClientHandle *handle) {
 }
 
 void DeleteWorldHandle(WorldHandle *handle) {
+  delete handle;
+}
+
+void DeleteDebugHelperHandle(DebugHelperHandle *handle) {
   delete handle;
 }
 
