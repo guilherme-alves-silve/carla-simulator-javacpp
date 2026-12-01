@@ -634,12 +634,12 @@ public final class GlobalRoutePlanner implements AutoCloseable {
 
     private static Location locationOf(Waypoint waypoint) {
         var transform = waypoint.getTransform();
-        return transform.location();
+        return transform == null ? null : transform.location();
     }
 
     private static Double yawOf(Waypoint waypoint) {
         var transform = waypoint.getTransform();
-        if (transform.rotation() == null) {
+        if (transform == null || transform.rotation() == null) {
             return null;
         }
         return transform.rotation().yaw();
@@ -694,6 +694,9 @@ public final class GlobalRoutePlanner implements AutoCloseable {
      */
     private Waypoint forwardWaypoint(Waypoint from) {
         var next = from.next(samplingResolution);
+        if (next == null) {
+            return null;
+        }
         try (next) {
             int size = next.size();
             if (size == 0) {
