@@ -13,6 +13,21 @@ client.loadWorld("Town02_Opt");
 world = client.getWorld();
 System.out.println("actors after loadWorld = " + world.getActors().size());
 world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+// Safety net for the synchronous mode: when the kernel is shut down or
+// restarted, the world goes back to the asynchronous mode. A world left in
+// the synchronous mode freezes the simulator: the server only advances the
+// simulation when a client ticks it, so the view of the simulator stops
+// moving - and it stays frozen (or black) when no client ticks at all.
+final var worldOnShutdown = world;
+Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+  try {
+    client.setTimeout(java.time.Duration.ofSeconds(5));
+    worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false));
+    System.out.println("shutdown: the world is asynchronous again");
+  } catch (Throwable gone) {
+    // the server may be gone already
+  }
+}));
 var spawns = world.getSpawnPoints();
 var sp = spawns.get(0);
 System.out.println("requested transform = " + sp.location());
@@ -83,3 +98,7 @@ for (int step = 1; step <= 60; step++) {
 System.out.println(String.format(java.util.Locale.ROOT, "accumulated reward = %.3f", totalReward));
 veh.destroy();
 if (walk != null) { walk.destroy(); }
+// Back to the asynchronous mode: the simulator has to advance on its own
+// again, or the view of the simulator stays frozen.
+world.applySettings(world.getSettings().synchronousMode(false));
+System.out.println("sync = " + world.getSettings().synchronousMode());

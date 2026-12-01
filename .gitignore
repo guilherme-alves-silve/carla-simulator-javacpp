@@ -7,6 +7,7 @@ venv/
 *.iml
 __pycache__/
 *.pyc
+.ipynb_checkpoints/
 CARLA_*/
 carla-sdk/
 carla-source-*/

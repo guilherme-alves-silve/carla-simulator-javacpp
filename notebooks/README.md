@@ -128,6 +128,40 @@ jupyter nbconvert --to notebook --execute --inplace \
     --ExecutePreprocessor.kernel_name=java-carla notebooks/03_pedestrians.ipynb
 ```
 
+## The synchronous mode and the frozen simulator
+
+A world in the **synchronous mode** only advances when a client ticks it.
+That is what makes a run deterministic, and it is what the notebooks use to
+walk a pedestrian or to run the RL loop by hand.
+
+The catch is that a world left in the synchronous mode **freezes the
+simulator**: the server waits for a tick that never comes, so the view of
+the simulator stops moving, and it stays frozen or black when no client
+ticks at all. The same happens when the client that owned the simulation
+dies — the Jupyter kernel is stopped, the notebook is closed — because the
+server keeps waiting for the ticks of a client that is gone.
+
+The notebooks of this repository restore the asynchronous mode:
+
+- notebook 01 restores it in the cell that enables it;
+- notebooks 03 and 04 restore it in the last cell, and register a shutdown
+  hook that restores it when the kernel is stopped, even in the middle of
+  the notebook.
+
+When a server is already frozen, this is the one-liner that brings it back
+(the timeout is short, so it does not hang):
+
+```java
+var client = new org.carla.javacpp.api.Client("localhost", 2000);
+client.setTimeout(java.time.Duration.ofSeconds(10));
+var world = client.getWorld();
+world.applySettings(world.getSettings().synchronousMode(false));
+System.out.println("sync = " + world.getSettings().synchronousMode());
+```
+
+The environment of the project (`CarlaEnv`) does the same on its own: it
+keeps the settings it found and restores them when it is closed.
+
 ## The source of a notebook
 
 Each notebook has a `.src` file next to it: the editable source, with the
@@ -150,7 +184,9 @@ server reached, and the methods the binding adds on top of the upstream
 C++ client (`Client.loadWorld`, `Map.getTopology`,
 `World.getRandomLocationFromNavigation`, `World.getSpectator`,
 `World.spawnWalker`, `Walker.applyControl`). It ends by loading another
-map and putting the world in synchronous mode.
+map and by putting the world in synchronous mode — and by putting it back
+in asynchronous mode right away, because a world left in synchronous mode
+freezes the simulator.
 
 The probe of the `CarlaEnv` of the RL project is optional: it prints
 `(not on the classpath)` when the project is not there, instead of
@@ -168,7 +204,8 @@ has maneuvers in it.
 A pedestrian spawned on the navigation mesh, walked by hand with
 `Walker.applyControl(WalkerControl.forward(...))`, the control read back
 from the server, and then the same pedestrian walked by the AI
-controller.
+controller. The last cell puts the world back in asynchronous mode and
+destroys the actors it spawned.
 
 The controller has to be created with the walker it drives as its
 parent, and its speed and target only work **after** `start()`:
@@ -192,7 +229,9 @@ does not exist yet reads as the origin. One `world.tick()` is enough to
 get the real transform.
 
 The second half is a pure RL loop written by hand, with the action space
-and the reward function of the project. It needs the RL project.
+and the reward function of the project. It needs the RL project. The last
+cell puts the world back in asynchronous mode, so the simulator keeps
+running on its own after the notebook.
 
 ### 05_rl_environment
 
@@ -226,3 +265,5 @@ on the classpath.
 | `not attached to walker` | The AI controller was created without a parent. | Spawn it with the walker: `spawnWalkerController(blueprint, transform, walker)`. |
 | `NAV: failed to set max speed` | The speed was set before the controller started. | Call `start()` first, then `setMaxSpeed()` and `goToLocation()`. |
 | The spectator is not the actor `0` | The server assigns the id of the spectator. | Look it up by its type id (`spectator`), not by a fixed id. |
+| The simulator freezes, or the view goes black | The world was left in the synchronous mode: the server only advances the simulation when a client ticks it. | Restore the asynchronous mode, see [The synchronous mode and the frozen simulator](#the-synchronous-mode-and-the-frozen-simulator). Restarting the simulator also works. |
+| The Jupyter kernel keeps the simulator frozen after the notebook | The kernel holds the client, and the world is still in the synchronous mode. | Run the last cell of the notebook, or shut the kernel down: the shutdown hook of notebooks 03 and 04 restores the asynchronous mode. |

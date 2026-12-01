@@ -10,11 +10,15 @@ System.out.println("api.Client      -> " + Class.forName("org.carla.javacpp.api.
 System.out.println("api.World       -> " + Class.forName("org.carla.javacpp.api.World"));
 System.out.println("navigation.GRP  -> " + Class.forName("org.carla.javacpp.agents.navigation.GlobalRoutePlanner"));
 // The RL environment of java-rl-dqn-to-rainbow is optional: it is not part
-// of this library, so its absence is not an error.
+// of this library, so its absence is not an error. It can also be on the
+// classpath and still fail to load, when its own dependencies (SLF4J, DJL)
+// are missing: a class that cannot be initialized is as good as absent here.
 try {
   System.out.println("project env     -> " + Class.forName("br.com.guialves.rflr.execs.carla.CarlaEnv"));
 } catch (ClassNotFoundException missing) {
   System.out.println("project env     -> (not on the classpath)");
+} catch (Throwable unusable) {
+  System.out.println("project env     -> (on the classpath, but it does not load: " + unusable + ")");
 }
 %%%
 // Is the native jar (jniCarlaNative.dll) on the classpath and extractable?
@@ -49,3 +53,9 @@ var settings = world.getSettings();
 System.out.println("sync = " + settings.synchronousMode() + " | fixed_delta = " + settings.fixedDeltaSeconds());
 world.applySettings(settings.synchronousMode(true).fixedDeltaSeconds(0.05));
 System.out.println("after apply -> sync = " + world.getSettings().synchronousMode() + " | fixed = " + world.getSettings().fixedDeltaSeconds());
+// CAREFUL: a world left in the synchronous mode freezes the simulator. The
+// server only advances the simulation when a client ticks it, so the view
+// of the simulator stops moving - and it stays frozen (or black) when no
+// client ticks at all. The asynchronous mode is restored right away.
+world.applySettings(world.getSettings().synchronousMode(false));
+System.out.println("after restore -> sync = " + world.getSettings().synchronousMode());

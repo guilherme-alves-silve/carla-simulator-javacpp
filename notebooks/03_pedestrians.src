@@ -7,6 +7,21 @@ client.setTimeout(java.time.Duration.ofSeconds(60));
 var world = client.getWorld();
 // Synchronous mode: every tick is a deterministic step
 world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(0.05));
+// Safety net for the synchronous mode: when the kernel is shut down or
+// restarted, the world goes back to the asynchronous mode. A world left in
+// the synchronous mode freezes the simulator: the server only advances the
+// simulation when a client ticks it, so the view of the simulator stops
+// moving - and it stays frozen (or black) when no client ticks at all.
+final var worldOnShutdown = world;
+Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+  try {
+    client.setTimeout(java.time.Duration.ofSeconds(5));
+    worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false));
+    System.out.println("shutdown: the world is asynchronous again");
+  } catch (Throwable gone) {
+    // the server may be gone already
+  }
+}));
 // Seed and crossing probability (new methods)
 world.setPedestriansCrossFactor(0.6f);
 world.setPedestriansSeed(2026);
@@ -27,6 +42,11 @@ System.out.println("initial location = " + walker.getLocation());
 %%%
 // Make it walk: the direction (1,0,0) is relative to the orientation of the walker
 walker.applyControl(org.carla.javacpp.api.WalkerControl.forward(1.5f));
+// The first tick gives the walker a real transform. Before it, the state of
+// the actor is the one of a frame that does not exist yet and reads as the
+// origin (0,0,0) - the anomaly of notebook 04. Without this tick the
+// distance below would measure the jump from the origin, not the walk.
+world.tick();
 var before = walker.getLocation();
 for (int i = 0; i < 40; i++) { world.tick(); }
 var after = walker.getLocation();
@@ -53,9 +73,16 @@ try (var controller = world.trySpawnWalkerController(controllerBp, spawnTransfor
   controller.goToLocation(world.getRandomLocationFromNavigation().orElseThrow());
   for (int i = 0; i < 60; i++) { world.tick(); }
   System.out.println("walked by AI   = " + walker.getLocation());
-  controller.destroy();
+  // No explicit destroy() here: closing the handle releases the last
+  // reference the client holds on the actor, and the C++ client destroys
+  // the actor when that reference goes away. Destroying it twice makes the
+  // server log "failed to destroy actor: not found".
 }
 %%%
 // Cleanup
 walker.destroy();
 System.out.println("alive actors = " + world.getActors().size());
+// Back to the asynchronous mode: the simulator has to advance on its own
+// again, or the view of the simulator stays frozen.
+world.applySettings(world.getSettings().synchronousMode(false));
+System.out.println("sync = " + world.getSettings().synchronousMode());
