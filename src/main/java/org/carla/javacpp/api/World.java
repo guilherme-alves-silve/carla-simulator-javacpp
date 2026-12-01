@@ -499,11 +499,20 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     public Actor getSpectator() {
         var actor = handle().GetSpectator();
-        return actor == null || actor.isNull() ? null : new Actor(actor);
+        return actor == null || actor.isNull() ? null : new Actor(actor, false);
     }
 
     /**
      * Returns a single actor of the world by its id.
+     *
+     * <p><b>The result can be stale.</b> The client keeps a cache of
+     * the actors it has already seen, and the lookup answers from that
+     * cache before asking the server: an actor that was destroyed
+     * after the cache was filled is still returned here, and the
+     * {@code null} of the server never arrives. To know what is
+     * really alive, use {@link #getActors()}, whose list follows the
+     * actors of the current frame, or {@link Actor#isAlive()} on the
+     * handle itself.</p>
      *
      * @param id the id of the actor, as returned by
      *           {@link Actor#getId()}.
@@ -513,7 +522,7 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     public Actor getActor(long id) {
         var actor = handle().GetActor(id);
-        return actor == null || actor.isNull() ? null : new Actor(actor);
+        return actor == null || actor.isNull() ? null : new Actor(actor, false);
     }
 
     /**

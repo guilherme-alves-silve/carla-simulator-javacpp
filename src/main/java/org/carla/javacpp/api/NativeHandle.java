@@ -74,9 +74,15 @@ abstract class NativeHandle<T extends Pointer> implements AutoCloseable {
      * <p>Idempotent: calling {@code close()} more than once is a
      * no-op, and the method is safe to use in try-with-resources
      * blocks.</p>
+     *
+     * <p>Subclasses may override it to do something before the
+     * resource is released: the actors, for instance, destroy the
+     * object on the server first. The override has to call
+     * {@code super.close()} in a {@code finally} block, so the native
+     * memory is released even when the extra work fails.</p>
      */
     @Override
-    public final void close() {
+    public void close() {
         if (handle != null) {
             release(handle);
             handle = null;

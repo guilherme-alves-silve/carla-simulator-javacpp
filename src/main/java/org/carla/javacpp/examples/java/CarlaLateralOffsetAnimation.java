@@ -462,13 +462,17 @@ public final class CarlaLateralOffsetAnimation {
                 var vehicleBlueprint = blueprints.filter("vehicle.*").get(0)
                     .setAttribute("role_name", "lateral-offset-gif");
 
-                // Clean the world from the previous take: closing the native
-                // handle of a vehicle does not destroy the actor on the
-                // server, so the leftovers are removed explicitly.
-                for (var actor : world.getActors()) {
-                    String typeId = actor.getTypeId();
-                    if (typeId != null && typeId.startsWith("vehicle.")) {
-                        actor.destroy();
+                // Clean the world from the previous take: the actors of
+                // the snapshot belong to the simulation and not to the
+                // caller, so closing their handle would not remove
+                // them. The destruction is explicit.
+                try (var actors = world.getActors()) {
+                    for (var actor : actors) {
+                        String typeId = actor.getTypeId();
+                        if (typeId != null && typeId.startsWith("vehicle.")) {
+                            actor.destroy();
+                        }
+                        actor.close();
                     }
                 }
 

@@ -47,6 +47,16 @@ import org.testcontainers.utility.DockerImageName;
  * changed with {@code -Dcarla.container.image=<image>}, and the Docker
  * runtime used for it with {@code -Dcarla.container.runtime=<runtime>}
  * (an empty value uses the default runtime of the daemon).</p>
+ *
+ * <p>The server needs the Vulkan driver of the NVIDIA card: the
+ * {@code nvidia_icd.json} of the host. Without it the renderer of
+ * Unreal falls back to the software Vulkan of the image, the log of the
+ * container says {@code lavapipe is not a conformant vulkan
+ * implementation}, and the first world never arrives. The tests then
+ * fail instead of being skipped, because the server does answer on the
+ * RPC port: the symptom is an actor whose transform stays at the
+ * origin. On WSL2 the ICD comes with the NVIDIA driver installed in the
+ * distribution, not with the container runtime alone.</p>
  */
 final class CarlaContainerTest {
 

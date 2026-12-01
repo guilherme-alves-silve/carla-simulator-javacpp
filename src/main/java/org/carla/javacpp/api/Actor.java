@@ -8,17 +8,54 @@ import org.carla.javacpp.binding.CarlaNative;
  *
  * <p>{@code Actor} is the most general wrapper over a CARLA native
  * actor. Subclasses such as {@link Vehicle} expose actor-type
- * specific operations. The class is {@link AutoCloseable}; the
- * native actor is destroyed automatically on close, which makes it
- * convenient to use in try-with-resources blocks.</p>
+ * specific operations.</p>
+ *
+ * <p><b>Closing an actor destroys it.</b> The class is
+ * {@link AutoCloseable}, and {@link #close()} removes the actor from
+ * the simulation before it releases the Java-side handle: an actor
+ * that goes out of scope does not stay behind as a ghost.</p>
+ *
+ * <pre>
+ * try (var vehicle = world.spawnVehicle(blueprint, transform)) {
+ *     // ... drive it ...
+ * }
+ * // the vehicle is destroyed on the server and the handle released
+ * </pre>
+ *
+ * <p>The destruction happens only once. {@link #destroy()} refuses to
+ * destroy an actor that was already destroyed, and {@link #close()}
+ * skips the destruction in that case and only releases the handle.
+ * The handle itself is always released, even when the server refuses
+ * the destruction.</p>
+ *
+ * <p>An actor obtained from {@link World#getActor(long)},
+ * {@link World#getSpectator()} or {@link ActorList#get(int)} belongs
+ * to the simulation and not to the caller: closing its handle
+ * releases the memory and nothing else.</p>
  *
  * @see Vehicle
  * @see World#spawnActor(Blueprint, Transform)
  */
-public class Actor extends NativeHandle<CarlaNative.ActorHandle> {
+public class Actor extends NativeHandle<CarlaNative.ActorHandle> implements IDestroyer {
+
+    /**
+     * Whether the actor was destroyed on the server.
+     */
+    private volatile boolean destroyed;
+
+    /**
+     * Whether closing the handle destroys the actor on the server.
+     * It is false for the actors the caller does not own.
+     */
+    private final boolean destroyOnClose;
 
     Actor(CarlaNative.ActorHandle handle) {
+        this(handle, true);
+    }
+
+    Actor(CarlaNative.ActorHandle handle, boolean destroyOnClose) {
         super(handle);
+        this.destroyOnClose = destroyOnClose;
     }
 
     /**
@@ -69,7 +106,7 @@ public class Actor extends NativeHandle<CarlaNative.ActorHandle> {
      */
     public Actor getParent() {
         var parent = handle().GetParent();
-        return parent == null || parent.isNull() ? null : new Actor(parent);
+        return parent == null || parent.isNull() ? null : new Actor(parent, false);
     }
 
     /**
@@ -203,21 +240,73 @@ public class Actor extends NativeHandle<CarlaNative.ActorHandle> {
      * Destroys the actor on the server, releasing every native
      * resource tied to it (including attached sensors).
      *
-     * <p>After this call returns, the actor is invalid and any
-     * subsequent method invocation throws
-     * {@link CarlaException}. It is safe to call {@link #close()}
-     * afterward to release the Java-side handle, but the call is
-     * idempotent: closing an already destroyed actor does not throw
-     * a second time.</p>
+     * <p><b>An actor is destroyed once.</b> Calling this method on an
+     * actor that was already destroyed raises {@link CarlaException}:
+     * there is nothing left to destroy, and the caller has to know
+     * that the second attempt did not happen.</p>
+     *
+     * <p>The handle stays usable after the call: the id, the type id
+     * and the transform can still be read, and {@link #isAlive()}
+     * reports {@code false}.</p>
+     *
+     * <p><b>The server has to know the actor.</b> The state of an
+     * actor is read from the last frame the client received, so an
+     * actor that was just spawned may not be in it yet: the server
+     * answers that the actor is invalid, {@code destroy()} returns
+     * {@code false}, and nothing is destroyed. Waiting for the actor
+     * to show up in {@link World#getActors()} makes the call
+     * reliable.</p>
      *
      * @return {@code true} if the server confirmed the destruction,
      *         {@code false} if the actor was already invalid on the
      *         server side.
-     * @throws CarlaException if the actor is already closed on the
-     *                        Java side.
+     * @throws CarlaException if the actor was already destroyed, or
+     *                        if it is already closed on the Java side.
      */
-    public boolean destroy() {
-        return handle().Destroy();
+    public synchronized boolean destroy() {
+        if (destroyed) {
+            throw new CarlaException(getClass().getSimpleName() + " was already destroyed");
+        }
+        boolean confirmed = handle().Destroy();
+        if (confirmed) {
+            destroyed = true;
+        }
+        return confirmed;
+    }
+
+    /**
+     * Tells whether the actor was already destroyed on the server.
+     *
+     * @return {@code true} after a destruction the server confirmed.
+     */
+    public boolean isDestroyed() {
+        return destroyed;
+    }
+
+    /**
+     * Destroys the actor on the server and releases the native
+     * handle.
+     *
+     * <p>This is what the try-with-resources block and the
+     * {@code @Cleanup} of JavaCPP call: an actor that goes out of
+     * scope leaves the simulation. The destruction is skipped when the
+     * actor was already destroyed, and the handle is released either
+     * way.</p>
+     *
+     * <p>An actor the caller does not own — one that comes from
+     * {@link World#getActor(long)}, {@link World#getSpectator()} or
+     * {@link ActorList#get(int)} — is only released: closing its
+     * handle does not remove it from the simulation.</p>
+     */
+    @Override
+    public void close() {
+        try {
+            if (destroyOnClose && !destroyed) {
+                destroy();
+            }
+        } finally {
+            super.close();
+        }
     }
 
     /**

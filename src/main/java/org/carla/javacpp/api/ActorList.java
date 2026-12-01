@@ -37,7 +37,7 @@ public final class ActorList extends AbstractList<Actor> implements AutoCloseabl
      */
     @Override
     public Actor get(int index) {
-        return new Actor(handle.Get(index));
+        return new Actor(handle.Get(index), false);
     }
 
     /**

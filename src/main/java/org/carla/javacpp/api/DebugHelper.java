@@ -68,8 +68,15 @@ public final class DebugHelper extends NativeHandle<CarlaNative.DebugHelperHandl
     /**
      * Draws a point in the world.
      *
+     * <p>The simulator anchors the point to the screen and takes the size
+     * as meters, so the shape it draws is a square of {@code size * 100}
+     * pixels: {@code 0.1} is a marker of ten pixels, whatever the distance
+     * to the camera. A line, on the other hand, is drawn in the world, with
+     * its length and its thickness in meters.</p>
+     *
      * @param location where to draw it, in world coordinates.
-     * @param size     size of the point, in meters.
+     * @param size     size of the point, in meters: the simulator draws a
+     *                 square of {@code size * 100} pixels.
      * @param color    color of the point.
      * @param lifeTime how long the point stays, in seconds; a negative
      *                 value keeps it forever.
