@@ -12,17 +12,23 @@ System.out.println("actors before loadWorld = " + world.getActors().size());
 client.loadWorld("Town02_Opt");
 world = client.getWorld();
 System.out.println("actors after loadWorld = " + world.getActors().size());
-world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+// RECOVERY. A previous run may have left the world in synchronous mode:
+// the shutdown hook below only runs when the kernel exits cleanly, and an
+// interrupted or killed kernel never runs it. In synchronous mode the
+// server only advances the simulation when a client ticks it, so the
+// simulator freezes (measured: 0 frames in 4 seconds, against 1192 in
+// asynchronous mode). The fixed delta goes to null together with the
+// mode: the server then applies the change without waiting for a frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("world mode: synchronous=" + world.getSettings().synchronousMode()
+    + " (false: the simulator advances on its own)");
 // Safety net for the synchronous mode: when the kernel is shut down or
-// restarted, the world goes back to the asynchronous mode. A world left in
-// the synchronous mode freezes the simulator: the server only advances the
-// simulation when a client ticks it, so the view of the simulator stops
-// moving - and it stays frozen (or black) when no client ticks at all.
+// restarted, the world goes back to the asynchronous mode.
 final var worldOnShutdown = world;
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
   try {
     client.setTimeout(java.time.Duration.ofSeconds(5));
-    worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false));
+    worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
     System.out.println("shutdown: the world is asynchronous again");
   } catch (Throwable gone) {
     // the server may be gone already
@@ -33,6 +39,13 @@ var sp = spawns.get(0);
 System.out.println("requested transform = " + sp.location());
 %%%
 // Vehicle: is the transform propagated by the server?
+//
+// The test only means something in synchronous mode: the state of an actor
+// right after the spawn comes from a frame that does not exist yet, and
+// the server only produces frames when a client ticks it. The mode is
+// enabled here and left at the end of the cell, so the simulator keeps
+// running between the cells.
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
 var bpv = world.getBlueprintLibrary().find("vehicle.nissan.patrol");
 var veh = world.trySpawnVehicle(bpv, sp);
 System.out.println("getLocation()  (no tick) = " + veh.getLocation());
@@ -40,8 +53,12 @@ System.out.println("getTransform() (no tick) = " + veh.getTransform().location()
 world.tick();
 System.out.println("getLocation()  (1 tick)   = " + veh.getLocation());
 System.out.println("getRotation()  (1 tick)   = " + veh.getTransform().rotation());
+// Back to the asynchronous mode: the simulator has to advance on its own
+// again, or the view of the simulator stays frozen.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 %%%
 // Walker: the same test (the walker read (0,0,0) in notebook 03)
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
 var walkerLocation = world.getRandomLocationFromNavigation().orElseThrow();
 var bpw = world.getBlueprintLibrary().find("walker.pedestrian.0001");
 var walk = world.trySpawnWalker(bpw, new org.carla.javacpp.api.Transform(walkerLocation, new org.carla.javacpp.api.Rotation(0.0, 0.0, 0.0)));
@@ -54,6 +71,7 @@ if (walk == null) {
   System.out.println("walker getLocation() (1 tick)   = " + walk.getLocation());
   System.out.println("walker getTransform() (1 tick)   = " + walk.getTransform().location());
 }
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 %%%
 // The pure RL action space: 13 steerings x 5 accelerations = 65
 var cfg = br.com.guialves.rflr.execs.carla.CarlaEnvConfig.defaults();
@@ -79,6 +97,9 @@ double totalReward = 0.0;
 var debug = world.getDebugHelper();
 debug.clearDebugShapes();
 debug.clearDebugStrings();
+// The synchronous mode is on while the loop runs: the 60 ticks below are
+// the only frames the simulation gets, so the episode is reproducible.
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
 for (int step = 1; step <= 60; step++) {
   var action = 34; // steer 0.0, accel 1.0 (full throttle)
   var steer = cfg.steerOf(action);
@@ -89,16 +110,27 @@ for (int step = 1; step <= 60; step++) {
   world.tick();
 
   // The navigation route ahead of the ego: the waypoints of the road,
-// every 2 meters. The points live for a couple of seconds and are not
+  // every 2 meters. The points live for a couple of seconds and are not
   // persistent, so the line follows the car instead of piling up
   // behind it.
+  //
+  // The simulator draws a point on the screen: the size is the number of
+  // pixels divided by one hundred, so 0.12 is a marker of twelve pixels
+  // whatever the distance to the camera.
+  //
+  // The point goes half a meter ABOVE the road: the waypoints are on the
+  // surface of the road, and a shape drawn exactly on the surface is
+  // hidden by it.
+  final double LIFT = 0.5;
   var v = veh.getLocation();
   var wpx = map.getWaypoint(v, true);
   try (var ahead = wpx.next(2.0)) {
     for (int i = 0; i < Math.min(ahead.size(), 12); i++) {
       // Every waypoint of the list is a handle of its own.
       try (var wp = ahead.get(i)) {
-        debug.drawPoint(wp.getTransform().location(), 0.5f, org.carla.javacpp.api.Color.green(), 2f, false);
+        var p = wp.getTransform().location();
+        debug.drawPoint(new org.carla.javacpp.api.Location(p.x(), p.y(), p.z() + LIFT),
+            0.12f, org.carla.javacpp.api.Color.green(), 2f, false);
       }
     }
   }
@@ -123,12 +155,20 @@ for (int step = 1; step <= 60; step++) {
   wpx.close();
 }
 System.out.println(String.format(java.util.Locale.ROOT, "accumulated reward = %.3f", totalReward));
-veh.destroy();
-if (walk != null) { walk.destroy(); }
+// Back to the asynchronous mode: the simulator has to advance on its own
+// again, or the view of the simulator stays frozen.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+%%%
+// destroyAndClose() removes the actor from the server and releases the
+// native handle. The reverse order does not work: a closed handle can
+// no longer reach the server.
+veh.destroyAndClose();
+if (walk != null) { walk.destroyAndClose(); }
 debug.clearDebugShapes();
 debug.clearDebugStrings();
 debug.close();
-// Back to the asynchronous mode: the simulator has to advance on its own
-// again, or the view of the simulator stays frozen.
-world.applySettings(world.getSettings().synchronousMode(false));
+// The world is already asynchronous - every cell that ticks turns the
+// synchronous mode off again. This line is the safety net for a run that
+// stops in the middle of a cell.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 System.out.println("sync = " + world.getSettings().synchronousMode());

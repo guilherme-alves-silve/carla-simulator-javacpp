@@ -80,11 +80,16 @@ Two things are not optional there:
 `XDG_RUNTIME_DIR=/tmp` is needed too: without it the server dies looking
 for the runtime directory of the sound system.
 
-The container renders with the software Vulkan of the image, so the first
-world takes **30 to 60 seconds** to arrive. The notebooks give the client
-a 60 second timeout for that reason. With the `nvidia` runtime of the
-Docker daemon the server renders with the GPU and the world is there in a
-few seconds.
+The renderer is the other half of the story: the container needs the
+Vulkan driver of the NVIDIA card. Without the `nvidia_icd.json` of the
+host, Unreal falls back to the software Vulkan of the image, the log
+says `lavapipe is not a conformant vulkan implementation`, and the
+first world **never arrives**. On WSL2 the ICD comes with the NVIDIA
+driver installed in the distribution
+(`/usr/share/vulkan/icd.d/nvidia_icd.json` and `/usr/lib/wsl/lib`), not
+with the container runtime alone — `nvidia-smi` works in the container
+even when the renderer has no GPU. With the GPU the world is there in a
+few seconds; without it, expect the client to time out.
 
 To stop it:
 
@@ -141,12 +146,27 @@ ticks at all. The same happens when the client that owned the simulation
 dies — the Jupyter kernel is stopped, the notebook is closed — because the
 server keeps waiting for the ticks of a client that is gone.
 
-The notebooks of this repository restore the asynchronous mode:
+Measured on a CARLA 0.9.16 server: the simulation advanced 1192 frames on
+its own in four seconds in asynchronous mode, and **zero** in synchronous
+mode. A frozen simulator is not busy: it is waiting for a tick.
 
-- notebook 01 restores it in the cell that enables it;
-- notebooks 03 and 04 restore it in the last cell, and register a shutdown
-  hook that restores it when the kernel is stopped, even in the middle of
-  the notebook.
+The notebooks of this repository keep the world asynchronous between the
+cells:
+
+- the first cell of every notebook puts the world back into asynchronous
+  mode, which is also the recovery of a simulator left frozen by a previous
+  run — a kernel that was interrupted or killed never runs its shutdown
+  hook;
+- the synchronous mode is enabled only in the cells that tick, and it is
+  disabled again at the end of the same cell;
+- notebooks 03 and 04 also register a shutdown hook that restores the
+  asynchronous mode when the kernel is stopped, even in the middle of a
+  notebook.
+
+The fixed delta goes to null together with the mode, so the server applies
+the change without waiting for a frame. With the delta still set, the C++
+client ticks the world up to thirty times, waiting for the server to apply
+it — and every one of those ticks waits for the timeout of the client.
 
 When a server is already frozen, this is the one-liner that brings it back
 (the timeout is short, so it does not hang):
@@ -155,7 +175,7 @@ When a server is already frozen, this is the one-liner that brings it back
 var client = new org.carla.javacpp.api.Client("localhost", 2000);
 client.setTimeout(java.time.Duration.ofSeconds(10));
 var world = client.getWorld();
-world.applySettings(world.getSettings().synchronousMode(false));
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 System.out.println("sync = " + world.getSettings().synchronousMode());
 ```
 
@@ -205,8 +225,21 @@ the debug helper of the world:
 ```java
 var debug = world.getDebugHelper();
 debug.clearDebugShapes();
-for (var entry : route) {
-    debug.drawPoint(entry.waypoint().getTransform().location(), 0.6f, Color.green(), 120f, true);
+// The route has one point per segment of the road graph - eight points
+// for a route of 370 meters - so it is sampled every two meters to get
+// a line that covers the whole path, and the shapes go half a meter
+// above the road: a shape drawn exactly on the surface is hidden by it.
+for (int i = 1; i < route.size(); i++) {
+    var a = route.get(i - 1).waypoint().getTransform().location();
+    var b = route.get(i).waypoint().getTransform().location();
+    int steps = (int) Math.ceil(Math.hypot(b.x() - a.x(), b.y() - a.y()) / 2.0);
+    for (int s = 1; s <= steps; s++) {
+        double t = (double) s / steps;
+        debug.drawPoint(new Location(a.x() + (b.x() - a.x()) * t,
+                                     a.y() + (b.y() - a.y()) * t,
+                                     a.z() + (b.z() - a.z()) * t + 0.5),
+                        0.12f, Color.green(), 600f, true);
+    }
 }
 ```
 
@@ -216,6 +249,20 @@ defaults are worth knowing: a negative life time keeps a shape on the
 server forever, and a persistent shape survives the end of its life
 time — so the route of a previous run stays on the screen until
 `clearDebugShapes()` is called.
+
+The **height of the shape matters**: the waypoints of the route are on
+the surface of the road, and a shape drawn exactly there is hidden by
+the road itself. Half a meter above it, the route shows up from any
+camera — measured, 190 points at the height of the waypoints are not
+drawn at all, and the same points half a meter above cover the whole
+route.
+
+The **size of a point is a size on the screen**: the simulator anchors
+the point to the screen and draws a square of `size * 100` pixels, so
+`0.12` is a marker of twelve pixels, whatever the distance to the
+camera, and `2.0` would cover two hundred pixels — a block on the
+ground. A **line**, on the other hand, is drawn in the world: its
+length and its thickness are in meters.
 
 ### 03_pedestrians
 
@@ -261,7 +308,9 @@ route it follows) are drawn in green, and the telemetry of the step
 try (var ahead = wpx.next(2.0)) {
     for (int i = 0; i < Math.min(ahead.size(), 12); i++) {
         try (var wp = ahead.get(i)) {
-            debug.drawPoint(wp.getTransform().location(), 0.5f, Color.green(), 2f, false);
+            var p = wp.getTransform().location();
+            debug.drawPoint(new Location(p.x(), p.y(), p.z() + 0.5),
+                            0.12f, Color.green(), 2f, false);
         }
     }
 }
@@ -270,7 +319,9 @@ try (var ahead = wpx.next(2.0)) {
 The points live for two seconds and are not persistent, so the line
 follows the car instead of piling up behind it. Every waypoint of the
 list is a handle of its own, and the waypoint of the ego has to be
-closed at the end of the step.
+closed at the end of the step. They go half a meter above the road, like
+the route of notebook 02: a shape drawn exactly on the surface of the
+road is hidden by it.
 
 ### 05_rl_environment
 
@@ -304,5 +355,5 @@ on the classpath.
 | `not attached to walker` | The AI controller was created without a parent. | Spawn it with the walker: `spawnWalkerController(blueprint, transform, walker)`. |
 | `NAV: failed to set max speed` | The speed was set before the controller started. | Call `start()` first, then `setMaxSpeed()` and `goToLocation()`. |
 | The spectator is not the actor `0` | The server assigns the id of the spectator. | Look it up by its type id (`spectator`), not by a fixed id. |
-| The simulator freezes, or the view goes black | The world was left in the synchronous mode: the server only advances the simulation when a client ticks it. | Restore the asynchronous mode, see [The synchronous mode and the frozen simulator](#the-synchronous-mode-and-the-frozen-simulator). Restarting the simulator also works. |
-| The Jupyter kernel keeps the simulator frozen after the notebook | The kernel holds the client, and the world is still in the synchronous mode. | Run the last cell of the notebook, or shut the kernel down: the shutdown hook of notebooks 03 and 04 restores the asynchronous mode. |
+| The simulator freezes, or the view goes black | The world was left in the synchronous mode: the server only advances the simulation when a client ticks it. | Run the first cell of any notebook: it puts the world back into asynchronous mode. See [The synchronous mode and the frozen simulator](#the-synchronous-mode-and-the-frozen-simulator). Restarting the simulator also works. |
+| The Jupyter kernel keeps the simulator frozen after the notebook | The kernel holds the client, and the world is still in the synchronous mode. | Run the first cell of the notebook again — it restores the asynchronous mode — or shut the kernel down: the shutdown hook of notebooks 03 and 04 restores it too. |

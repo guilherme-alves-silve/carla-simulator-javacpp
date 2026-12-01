@@ -5,18 +5,23 @@ Goal: spawn pedestrians, make them walk and read the control back — all in Jav
 var client = new org.carla.javacpp.api.Client("localhost", 2000);
 client.setTimeout(java.time.Duration.ofSeconds(60));
 var world = client.getWorld();
-// Synchronous mode: every tick is a deterministic step
-world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(0.05));
+// RECOVERY. A previous run may have left the world in synchronous mode:
+// the shutdown hook below only runs when the kernel exits cleanly, and an
+// interrupted or killed kernel never runs it. In synchronous mode the
+// server only advances the simulation when a client ticks it, so the
+// simulator freezes (measured: 0 frames in 4 seconds, against 1192 in
+// asynchronous mode). The fixed delta goes to null together with the
+// mode: the server then applies the change without waiting for a frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("world mode: synchronous=" + world.getSettings().synchronousMode()
+    + " (false: the simulator advances on its own)");
 // Safety net for the synchronous mode: when the kernel is shut down or
-// restarted, the world goes back to the asynchronous mode. A world left in
-// the synchronous mode freezes the simulator: the server only advances the
-// simulation when a client ticks it, so the view of the simulator stops
-// moving - and it stays frozen (or black) when no client ticks at all.
+// restarted, the world goes back to the asynchronous mode.
 final var worldOnShutdown = world;
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
   try {
     client.setTimeout(java.time.Duration.ofSeconds(5));
-    worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false));
+    worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
     System.out.println("shutdown: the world is asynchronous again");
   } catch (Throwable gone) {
     // the server may be gone already
@@ -40,7 +45,14 @@ var walker = world.trySpawnWalker(bp, spawnTransform);
 System.out.println("walker id=" + walker.getId() + " type=" + walker.getTypeId());
 System.out.println("initial location = " + walker.getLocation());
 %%%
-// Make it walk: the direction (1,0,0) is relative to the orientation of the walker
+// Make it walk: the direction (1,0,0) is relative to the orientation of the walker.
+//
+// The measurement needs a deterministic simulation, so the world goes into
+// synchronous mode here - and it leaves it at the end of the cell. A world
+// left in synchronous mode freezes the simulator between the cells: the
+// server only advances the simulation when a client ticks it, so the view
+// of the simulator stops moving.
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(0.05));
 walker.applyControl(org.carla.javacpp.api.WalkerControl.forward(1.5f));
 // The first tick gives the walker a real transform. Before it, the state of
 // the actor is the one of a frame that does not exist yet and reads as the
@@ -53,6 +65,10 @@ var after = walker.getLocation();
 System.out.println("before = " + before);
 System.out.println("after  = " + after);
 System.out.println(String.format(java.util.Locale.ROOT, "walked %.2f m in 40 ticks (2.0 s of simulation)", Math.hypot(after.x() - before.x(), after.y() - before.y())));
+// Back to the asynchronous mode: the simulator has to advance on its own
+// again, or the view of the simulator stays frozen.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("sync = " + world.getSettings().synchronousMode());
 %%%
 // The control read back from the server (new getter in the C++ bridge)
 var ctrl = walker.getWalkerControl();
@@ -63,26 +79,39 @@ System.out.println(String.format(java.util.Locale.ROOT, "dir=(%.2f, %.2f, %.2f) 
 // It has to be created with the walker it drives as its parent, otherwise
 // the server refuses to start it ("not attached to walker").
 var controllerBp = world.getBlueprintLibrary().find("controller.ai.walker");
-try (var controller = world.trySpawnWalkerController(controllerBp, spawnTransform, walker)) {
+var controller = world.trySpawnWalkerController(controllerBp, spawnTransform, walker);
+try {
   System.out.println("controller id=" + controller.getId() + " type=" + controller.getTypeId());
   System.out.println("drives walker  -> " + controller.getWalker().getId());
   // The speed and the target only work after start(): the walker joins the
-  // navigation mesh when the controller starts.
+  // navigation mesh when the controller starts. The synchronous mode is on
+  // while the controller walks, so the 60 ticks below are the only frames
+  // the simulation gets.
+  world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(0.05));
   controller.start();
   controller.setMaxSpeed(1.4f);
   controller.goToLocation(world.getRandomLocationFromNavigation().orElseThrow());
   for (int i = 0; i < 60; i++) { world.tick(); }
   System.out.println("walked by AI   = " + walker.getLocation());
-  // No explicit destroy() here: closing the handle releases the last
-  // reference the client holds on the actor, and the C++ client destroys
-  // the actor when that reference goes away. Destroying it twice makes the
-  // server log "failed to destroy actor: not found".
+} finally {
+  // The AI controller cannot be destroyed while it drives the walker:
+  // the server keeps it in a registry of its own and answers "not
+  // found". It leaves the simulation together with the walker it
+  // drives, so here the AI is stopped and only the handle is released.
+  controller.stop();
+  controller.close();
+  // The asynchronous mode again, so the simulator keeps running.
+  world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 }
 %%%
-// Cleanup
-walker.destroy();
+// Cleanup: the server removes the AI controller together with the
+// walker it drives, so one destroy is enough. destroyAndClose()
+// removes the actor from the server and releases the native handle, in
+// the only order that works.
+walker.destroyAndClose();
 System.out.println("alive actors = " + world.getActors().size());
-// Back to the asynchronous mode: the simulator has to advance on its own
-// again, or the view of the simulator stays frozen.
-world.applySettings(world.getSettings().synchronousMode(false));
+// The world is already asynchronous - every cell that ticks turns the
+// synchronous mode off again. This line is the safety net for a run that
+// stops in the middle of a cell.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 System.out.println("sync = " + world.getSettings().synchronousMode());

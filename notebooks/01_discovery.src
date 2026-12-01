@@ -29,6 +29,14 @@ System.out.println("resource DLL    -> " + ClassLoader.getSystemResource("org/ca
 var client = new org.carla.javacpp.api.Client("localhost", 2000);
 client.setTimeout(java.time.Duration.ofSeconds(60));
 var world = client.getWorld();
+// RECOVERY: a previous run may have left the world in synchronous mode -
+// a kernel that was interrupted or killed never runs its shutdown hook. In
+// synchronous mode the server only advances the simulation when a client
+// ticks it, so the simulator freezes. The fixed delta goes to null with
+// the mode: the server then applies the change without waiting for a
+// frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("world mode: synchronous=" + world.getSettings().synchronousMode());
 System.out.println("world   = " + world.getMapName());
 System.out.println("vehicle blueprints = " + world.getBlueprintLibrary().filter("vehicle.*").size());
 System.out.println("walker blueprints  = " + world.getBlueprintLibrary().filter("walker.pedestrian.*").size());
@@ -56,6 +64,8 @@ System.out.println("after apply -> sync = " + world.getSettings().synchronousMod
 // CAREFUL: a world left in the synchronous mode freezes the simulator. The
 // server only advances the simulation when a client ticks it, so the view
 // of the simulator stops moving - and it stays frozen (or black) when no
-// client ticks at all. The asynchronous mode is restored right away.
-world.applySettings(world.getSettings().synchronousMode(false));
+// client ticks at all. The asynchronous mode is restored right away, and
+// the fixed delta goes to null with it: the server then applies the
+// change without waiting for a frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 System.out.println("after restore -> sync = " + world.getSettings().synchronousMode());

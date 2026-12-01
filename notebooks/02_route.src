@@ -1,4 +1,4 @@
-#MD # Notebook 02 — Topology and A\* route (the Python planner ported to Java)
+#MD # Notebook 02 â€” Topology and A\* route (the Python planner ported to Java)
 
 Goal: show, in the Java kernel, that the map topology and the A\* work against the real CARLA.
 %%%
@@ -67,24 +67,66 @@ System.out.println(String.format(java.util.Locale.ROOT, "length = %.1f m (straig
 // A negative life time keeps a shape on the server forever, and a
 // persistent shape survives the end of its life time: the route of a
 // previous run stays on the screen until it is cleared.
+//
+// The simulator draws a POINT on the screen: the size is not meters but
+// pixels divided by one hundred, so 0.12 is a marker of twelve pixels
+// whatever the distance to the camera. A LINE, on the other hand, is
+// drawn in the world, and its thickness is in meters.
 var debug = world.getDebugHelper();
 debug.clearDebugShapes();
 debug.clearDebugStrings();
-for (var entry : route) {
-  debug.drawPoint(entry.waypoint().getTransform().location(), 0.6f, org.carla.javacpp.api.Color.green(), 120f, true);
-}
+
+// The route of the planner has one point per SEGMENT of the road graph:
+// eight points for a route of 370 meters. Drawing those points alone
+// gives a handful of markers spread over the map, not the route.
+//
+// The green points are sampled along the route every two meters instead,
+// so the line covers the whole path, from the start to the goal. The
+// route is a polyline through the points of the graph - the same one the
+// yellow lines below follow - and the sample walks that polyline.
+//
+// The lane of the waypoints is not walked to place the points: at a
+// junction the lane continues by another road, and the walk leaves the
+// route (measured: 285 meters of the 370 of the route, with 82 meters
+// missing at the end).
+//
+// The shapes go half a meter ABOVE the road. The waypoints of the route
+// are on the surface of the road, and a shape drawn exactly on the
+// surface is hidden by it: measured, 190 points at the height of the
+// waypoints are not drawn at all, and the same points half a meter above
+// cover the whole route.
+final double STEP = 2.0;
+final double LIFT = 0.5;
+int drawn = 0;
 for (int i = 1; i < route.size(); i++) {
-  debug.drawLine(route.get(i - 1).waypoint().getTransform().location(),
-                 route.get(i).waypoint().getTransform().location(),
-                 0.4f, org.carla.javacpp.api.Color.yellow(), 120f, true);
+    var a = route.get(i - 1).waypoint().getTransform().location();
+    var b = route.get(i).waypoint().getTransform().location();
+    int steps = (int) Math.ceil(Math.hypot(b.x() - a.x(), b.y() - a.y()) / STEP);
+    for (int s = 1; s <= steps; s++) {
+        double t = (double) s / steps;
+        debug.drawPoint(new org.carla.javacpp.api.Location(
+                a.x() + (b.x() - a.x()) * t,
+                a.y() + (b.y() - a.y()) * t,
+                a.z() + (b.z() - a.z()) * t + LIFT),
+                0.12f, org.carla.javacpp.api.Color.green(), 600f, true);
+        drawn++;
+    }
 }
-debug.drawPoint(start, 2.0f, org.carla.javacpp.api.Color.red(), 120f, true);
-debug.drawPoint(goal, 2.0f, org.carla.javacpp.api.Color.blue(), 120f, true);
+System.out.println("green points drawn = " + drawn + " (one every " + STEP + " m)");
+for (int i = 1; i < route.size(); i++) {
+  var a = route.get(i - 1).waypoint().getTransform().location();
+  var b = route.get(i).waypoint().getTransform().location();
+  debug.drawLine(new org.carla.javacpp.api.Location(a.x(), a.y(), a.z() + LIFT),
+                 new org.carla.javacpp.api.Location(b.x(), b.y(), b.z() + LIFT),
+                 0.2f, org.carla.javacpp.api.Color.yellow(), 600f, true);
+}
+debug.drawPoint(start, 0.35f, org.carla.javacpp.api.Color.red(), 600f, true);
+debug.drawPoint(goal, 0.35f, org.carla.javacpp.api.Color.blue(), 600f, true);
 debug.drawString(new org.carla.javacpp.api.Location(start.x(), start.y(), start.z() + 4.0), "START");
 debug.drawString(new org.carla.javacpp.api.Location(goal.x(), goal.y(), goal.z() + 4.0), "GOAL");
 debug.drawString(new org.carla.javacpp.api.Location(start.x(), start.y(), start.z() + 8.0),
     String.format(java.util.Locale.ROOT, "route: %d points, %.1f m", route.size(), length));
-System.out.println("the route is drawn in the simulator window, for 2 minutes");
+System.out.println("the route is drawn in the simulator window, for 10 minutes");
 %%%
 // Cleanup. Closing the helper does not remove the shapes: they live on
 // the server until their life time ends.
