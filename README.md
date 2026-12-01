@@ -92,6 +92,12 @@ Add the Java artifact to your Maven project:
 
 The platform-specific dependency must match the operating system where the application is running.
 
+The Linux native library is built on Ubuntu 22.04 and needs **glibc 2.34
+or later** (the version of Ubuntu 22.04 itself). It links the client,
+the rpc, the Recast and the Detour libraries statically, so the only
+shared objects it needs at runtime are `libc`, `libm`, `libgcc_s` and
+`libstdc++`.
+
 Published artifacts are available on Maven Central:
 
 [https://repo1.maven.org/maven2/io/github/guilherme-alves-silve/carla-simulator-javacpp/](https://repo1.maven.org/maven2/io/github/guilherme-alves-silve/carla-simulator-javacpp/)
