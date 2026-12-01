@@ -634,12 +634,12 @@ public final class GlobalRoutePlanner implements AutoCloseable {
 
     private static Location locationOf(Waypoint waypoint) {
         var transform = waypoint.getTransform();
-        return transform == null ? null : transform.location();
+        return transform.location();
     }
 
     private static Double yawOf(Waypoint waypoint) {
         var transform = waypoint.getTransform();
-        if (transform == null || transform.rotation() == null) {
+        if (transform.rotation() == null) {
             return null;
         }
         return transform.rotation().yaw();
@@ -694,10 +694,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
      */
     private Waypoint forwardWaypoint(Waypoint from) {
         var next = from.next(samplingResolution);
-        if (next == null) {
-            return null;
-        }
-        try {
+        try (next) {
             int size = next.size();
             if (size == 0) {
                 return null;
@@ -705,8 +702,6 @@ public final class GlobalRoutePlanner implements AutoCloseable {
             // The last element is the farthest reachable point
             // within the resolution.
             return next.get(size - 1);
-        } finally {
-            next.close();
         }
     }
 }

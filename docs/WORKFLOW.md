@@ -247,12 +247,12 @@ In another Maven project, use:
 <dependency>
     <groupId>io.github.guilherme-alves-silve</groupId>
     <artifactId>carla-simulator-javacpp</artifactId>
-    <version>0.4.0</version>
+    <version>0.3.0</version>
 </dependency>
 <dependency>
     <groupId>io.github.guilherme-alves-silve</groupId>
     <artifactId>carla-simulator-javacpp</artifactId>
-    <version>0.4.0</version>
+    <version>0.3.0</version>
     <classifier>windows-x86_64</classifier>
 </dependency>
 ```

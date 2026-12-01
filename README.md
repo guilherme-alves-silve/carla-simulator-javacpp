@@ -8,7 +8,7 @@ CARLA Simulator Running in Java:
 
 ![CARLA Simulator Running in Java](docs/carla_simulator_demo_java.gif)
 
-Route planning with the 0.4.0 API: `Map.getTopology()` returns the road
+Route planning with the 0.3.0 API: `Map.getTopology()` returns the road
 network in a single round trip and `GlobalRoutePlanner.traceRoute()` plans a
 route on it. The animation below is the live simulator — the vehicle drives
 the route the planner returned, the panel on the right shows the values of
@@ -835,7 +835,7 @@ Publish Component:
 
 Description:
 ```text
-CARLA Simulator integrated using JavaCPP. Version 0.4.0 - Java binding and Java facade for the CARLA C++ client SDK.
+CARLA Simulator integrated using JavaCPP. Version 0.3.0 - Java binding and Java facade for the CARLA C++ client SDK.
 Links:
 - https://carla.org/
 - https://github.com/bytedeco/javacpp
