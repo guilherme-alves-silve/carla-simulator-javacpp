@@ -251,6 +251,27 @@ and the reward function of the project. It needs the RL project. The last
 cell puts the world back in asynchronous mode, so the simulator keeps
 running on its own after the notebook.
 
+The loop also draws what the agent is doing, the way the tutorial
+[Self-driving in Carla: Tutorial 4+](https://www.youtube.com/watch?v=xpGfje_HHgI)
+does it: the waypoints of the road ahead of the ego (the navigation
+route it follows) are drawn in green, and the telemetry of the step
+(reward and speed) floats above the car.
+
+```java
+try (var ahead = wpx.next(2.0)) {
+    for (int i = 0; i < Math.min(ahead.size(), 12); i++) {
+        try (var wp = ahead.get(i)) {
+            debug.drawPoint(wp.getTransform().location(), 0.5f, Color.green(), 2f, false);
+        }
+    }
+}
+```
+
+The points live for two seconds and are not persistent, so the line
+follows the car instead of piling up behind it. Every waypoint of the
+list is a handle of its own, and the waypoint of the ego has to be
+closed at the end of the step.
+
 ### 05_rl_environment
 
 The `CarlaEnv` of the project running inside the notebook: DJL for the

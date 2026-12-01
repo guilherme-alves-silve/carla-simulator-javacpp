@@ -74,6 +74,11 @@ System.out.println("projected waypoint = " + wpLocation + " yaw=" + wpYaw);
 // Loop: 60 steps. CAREFUL with the encoding: index = steer*5 + accel
 // 32 -> steer 0.0 + accel 0.0 (COASTING, it does not accelerate!); 34 -> steer 0.0 + accel 1.0
 double totalReward = 0.0;
+// The debug helper: the route the ego is following is drawn in the
+// window of the simulator, the way the tutorial does it.
+var debug = world.getDebugHelper();
+debug.clearDebugShapes();
+debug.clearDebugStrings();
 for (int step = 1; step <= 60; step++) {
   var action = 34; // steer 0.0, accel 1.0 (full throttle)
   var steer = cfg.steerOf(action);
@@ -82,22 +87,47 @@ for (int step = 1; step <= 60; step++) {
   var brake = Math.max(-accel, 0.0);
   veh.applyControl(new org.carla.javacpp.api.VehicleControl().throttle((float) throttle).steer((float) steer).brake((float) brake));
   world.tick();
+
+  // The navigation route ahead of the ego: the waypoints of the road,
+// every 2 meters. The points live for a couple of seconds and are not
+  // persistent, so the line follows the car instead of piling up
+  // behind it.
+  var v = veh.getLocation();
+  var wpx = map.getWaypoint(v, true);
+  try (var ahead = wpx.next(2.0)) {
+    for (int i = 0; i < Math.min(ahead.size(), 12); i++) {
+      // Every waypoint of the list is a handle of its own.
+      try (var wp = ahead.get(i)) {
+        debug.drawPoint(wp.getTransform().location(), 0.5f, org.carla.javacpp.api.Color.green(), 2f, false);
+      }
+    }
+  }
+
   if (step % 10 == 0) {
-    var v = veh.getLocation();
-    var wpx = map.getWaypoint(v, true);
     var wl = wpx.getTransform().location();
     var wyaw = wpx.getTransform().rotation().yaw();
-    wpx.close();
     var vyaw = veh.getTransform().rotation().yaw();
     var comps = br.com.guialves.rflr.execs.carla.CarlaRewardFunction.compute(v.x(), v.y(), vyaw, wl.x(), wl.y(), wyaw, false, 0.5);
     var r = comps.reward(cfg.lambdaCosYaw(), cfg.lambdaDistance(), cfg.lambdaCollision(), cfg.lambdaProgress());
     totalReward += r;
     System.out.println(String.format(java.util.Locale.ROOT, "step %2d | action=%d steer=%+.2f accel=%+.2f | pos=(%.1f, %.1f) | dist=%.2f cosYaw=%.3f | reward=%.3f", step, action, steer, accel, v.x(), v.y(), comps.distance(), comps.cosYawDiff(), r));
+
+    // The telemetry above the car: the speed comes from the velocity of
+    // the actor, the reward from the project.
+    var velocity = veh.getVelocity();
+    var speedKmh = Math.hypot(velocity.x(), velocity.y()) * 3.6;
+    debug.drawString(new org.carla.javacpp.api.Location(v.x(), v.y(), v.z() + 3.0),
+        String.format(java.util.Locale.ROOT, "step %d | reward %+.2f | %.0f km/h", step, r, speedKmh),
+        false, org.carla.javacpp.api.Color.yellow(), 2f, false);
   }
+  wpx.close();
 }
 System.out.println(String.format(java.util.Locale.ROOT, "accumulated reward = %.3f", totalReward));
 veh.destroy();
 if (walk != null) { walk.destroy(); }
+debug.clearDebugShapes();
+debug.clearDebugStrings();
+debug.close();
 // Back to the asynchronous mode: the simulator has to advance on its own
 // again, or the view of the simulator stays frozen.
 world.applySettings(world.getSettings().synchronousMode(false));
