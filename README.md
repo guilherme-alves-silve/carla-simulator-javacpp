@@ -351,11 +351,23 @@ above and running the container tests:
 
 ## Prerequisites to build from source
 
-- JDK 17+ (the build scripts auto-detect the first JDK 17 in `~/.jdks` when `JAVA_HOME` is not set)
+- JDK 17+ (the Linux script prefers a JDK 17 in `~/.jdks`, the Windows one takes `JAVA_HOME` or the newest JDK of `~/.jdks`; the bytecode is Java 17 either way, see below)
 - Maven 3.9+
 - Visual Studio Build Tools x64 on Windows
 - local `carla-sdk` with `include/` and `lib/`
 - CARLA simulator running separately
+
+### The bytecode is Java 17, whatever the JDK builds it
+
+The POM pins `<maven.compiler.release>17</maven.compiler.release>`,
+so the compiler emits Java 17 class files (major version 61) and
+refuses any API newer than Java 17, whatever the version of the JDK
+that runs the build. Building with a JDK 25 and publishing it is the
+same as building with a JDK 17: the consumers run on Java 17 or later.
+
+The native library does not depend on the Java version either: it is
+compiled by the C++ compiler of the platform, and the JNI ABI it uses
+is the stable one of Java 8.
 
 JavaCPP is pinned to `1.5.10` in `pom.xml`.
 
