@@ -304,6 +304,8 @@ try (var client = new Client("localhost", 2000)) {
         List<Transform> spawnPoints = world.getSpawnPoints();
         var spawnPoint = spawnPoints.get(0);
 
+        // Closing the vehicle destroys it on the server and releases
+        // the native handle: the simulation stays clean.
         try (var vehicle = world.spawnVehicle(blueprint, spawnPoint)) {
             var control = new VehicleControl().throttle(0.5f);
             vehicle.applyControl(control);
@@ -314,9 +316,25 @@ try (var client = new Client("localhost", 2000)) {
 
 ## Gotchas
 
-Six behaviours of the bridge are worth knowing before writing code
+Nine behaviours of the bridge are worth knowing before writing code
 against it — all of them were found while recording the animations
 above and running the container tests:
+
+- **Closing an actor destroys it.** `close()` removes the actor from the
+  simulation before it releases the Java-side handle, so a
+  try-with-resources block leaves the simulation clean. The
+  destruction happens once: destroying an actor that was already
+  destroyed raises `CarlaException`, and closing it again only
+  releases the handle. An actor the caller does not own — one that
+  comes from `world.getActor(id)`, `world.getSpectator()` or
+  `world.getActors()` — is only released, never destroyed.
+
+- **The AI controller of a walker leaves with the walker.** While it
+  drives the walker, the controller lives in a registry of its own on
+  the server: `destroy()` on it answers "not found", and the server
+  logs `failed to destroy actor ... : unable to destroy actor: not
+  found`. Destroy the walker and let the controller go with it; after
+  `stop()`, the controller can be destroyed on its own.
 
 - **The state of an actor is read from the last frame the client
   received.** A vehicle that was just spawned is not part of that frame
@@ -354,6 +372,22 @@ above and running the container tests:
   The walker joins the navigation mesh when the controller starts, so
   `setMaxSpeed()` and `goToLocation()` before `start()` are silently
   ignored by the server.
+
+- **The synchronous mode freezes the simulator.** In synchronous mode the
+  server only advances the simulation when a client ticks it: measured on
+  a CARLA 0.9.16 server, the simulation advanced 1192 frames on its own in
+  four seconds in asynchronous mode, and **zero** in synchronous mode. A
+  world left in synchronous mode looks hung — the window of the simulator
+  stops moving — and it stays that way until a client ticks it or the mode
+  goes back to asynchronous. A kernel that is interrupted or killed never
+  runs its shutdown hook, so the notebooks put the world back into
+  asynchronous mode when they start, and they only enable the synchronous
+  mode in the cells that tick. The fixed delta goes to null with the mode
+  — `world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null))` —
+  so the server applies the change without waiting for a frame. With the
+  delta still set, the C++ client ticks the world up to thirty times
+  waiting for the server to apply it, and every one of those ticks waits
+  for the timeout of the client.
 
 ## Prerequisites to build from source
 
@@ -700,7 +734,7 @@ requires explicit profiles.
 
 | Command | What runs | Prerequisites |
 |---|---|---|
-| `mvn test` | Pure Java unit tests (67 tests) — value object field access, builder semantics, validation, exception types, and the parts of the API that do not call into `CarlaNative` | None |
+| `mvn test` | Pure Java unit tests (75 tests) — value object field access, builder semantics, validation, exception types, and the parts of the API that do not call into `CarlaNative` | None |
 | `mvn -Pnative -Pintegration-tests verify` | All unit tests + native-bridge round-trip tests (`ValueTypesIT`, `WorldSettingsIT`, `WeatherParametersIT`) + CARLA integration tests (`CarlaConnectionIT`, `CarlaSpawnSensorIT`) | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR`; CARLA simulator running on `localhost:2000` |
 | `mvn -Pnative test` | All unit tests + the container integration tests (`CarlaContainerTest`) — the same API, against a CARLA server started as a container | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR`; Docker for the container tests, which are skipped without it |
 | `mvn -Pintegration-tests verify` | All unit tests + CARLA integration tests (no native marshalling tests, so the `.dll` is never built) | CARLA simulator running on `localhost:2000` |

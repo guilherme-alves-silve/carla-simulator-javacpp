@@ -325,6 +325,24 @@ Run integration tests only when the CARLA simulator is already running:
 mvn -Pintegration-tests verify
 ```
 
+The integration tests expect a simulator on `localhost:2000`. The native
+one on the host does it; so does the official image:
+
+```bash
+docker run -d --name carla \
+    -e XDG_RUNTIME_DIR=/tmp --shm-size=8g \
+    -p 2000:2000 -p 2001:2001 -p 2002:2002 \
+    carlasim/carla:0.9.16 \
+    /bin/bash CarlaUE4.sh -RenderOffScreen -nosound -quality-level=Low
+```
+
+Two parts of that command are not optional. `XDG_RUNTIME_DIR` is the
+runtime directory of the sound system: without it the server exits with
+`error: XDG_RUNTIME_DIR not set in the environment`. And the command of
+the image alone (`/bin/bash CarlaUE4.sh`, with no argument) is not
+enough: the renderer needs `-RenderOffScreen` in a container, and
+`-nosound` keeps the sound system out of the way.
+
 The integration tests live under:
 
 ```text

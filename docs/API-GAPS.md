@@ -106,6 +106,108 @@ time. Clear the shapes with `clearDebugShapes()` and
 `clearDebugStrings()` when a run starts, or the shapes of the previous
 run stay on the screen.
 
+**The size of a point is a size on the screen.** The simulator draws a
+point as a square anchored to the screen, and the size travels as
+meters: the server multiplies it by one hundred and the renderer takes
+that number of pixels. A point of `0.5` is therefore a square of fifty
+pixels, whatever the distance to the camera, and a point of `2.0` covers
+two hundred pixels: it is the size of a block on the ground, not a marker
+on it. Use `0.1` for a small marker and `0.35` for a visible one. A
+line is different: it is drawn in the world, its length and its
+thickness are in meters.
+
+**A shape drawn on the surface of the road is hidden by it.** The
+waypoints of the map and of a route are on the surface of the road, and
+a shape drawn exactly there does not show up: measured on a CARLA 0.9.16
+server, 190 points at the height of the waypoints are not drawn at all,
+and the same points half a meter above the road cover the whole route
+(11 900 pixels of pure green in the window of the spectator). Give the
+shape a small lift - half a meter, the offset the server uses for the
+spawn points - and it shows up from any camera.
+
+**Closing an actor destroys it.** `Actor.close()` removes the actor
+from the simulation before it releases the Java-side handle, so a
+try-with-resources block leaves the simulation clean:
+
+```java
+try (var vehicle = world.spawnVehicle(blueprint, transform)) {
+    // ... drive it ...
+}
+// the vehicle is destroyed on the server and the handle released
+```
+
+The destruction happens once. `destroy()` on an actor that was already
+destroyed raises `CarlaException`, and `close()` on such an actor skips
+the destruction and only releases the handle. The native pointer of a
+closed handle is gone, so the server cannot be reached anymore:
+`close()` releases it either way, even when the server refuses the
+destruction.
+
+An actor the caller does not own — one that comes from
+`world.getActor(id)`, `world.getSpectator()` or `world.getActors()` —
+is only released: closing its handle does not remove it from the
+simulation.
+
+The cause of the ghost actors is in the client library of CARLA and
+not in the binding: `carla::client::Client` builds its simulator with
+the garbage collection disabled, so the shared pointer of an actor
+carries no deleter that would destroy it on the server when the last
+reference dies. The Java facade does the destruction in `close()`,
+where the order can be guaranteed.
+
+**Destroying an actor the server does not know yet does nothing.** The
+state of an actor is read from the last frame the client received, and
+an actor that was just spawned may not be in it yet. The server then
+answers that the actor is invalid, `destroy()` returns `false`, and the
+actor stays on the server. Wait for the actor to show up in
+`world.getActors()` before destroying it.
+
+**The AI controller of a walker leaves with the walker.** The controller
+is a child of the walker it drives, and the server keeps it in a
+registry of its own: while it drives the walker, `destroy()` on the
+controller answers "not found" and the server logs `failed to destroy
+actor 69 : unable to destroy actor: not found`. It leaves the
+simulation together with the walker, so destroying the walker is
+enough. After `stop()`, the controller is a regular actor again and can
+be destroyed on its own.
+
+**The lookup by id can be stale.** `world.getActor(id)` answers from
+the cache of the actors the client has already seen, before asking the
+server, so an actor destroyed after the cache was filled is still
+returned. Use `world.getActors()`, whose list follows the actors of the
+current frame, or `actor.isAlive()`.
+
+**The synchronous mode freezes the simulator.** In synchronous mode the
+server only advances the simulation when a client ticks it. Measured on a
+CARLA 0.9.16 server: the simulation advanced 1192 frames on its own in
+four seconds in asynchronous mode, and **zero** frames in synchronous
+mode. A world left in synchronous mode looks hung - the window of the
+simulator stops moving - and it stays that way until a client ticks it or
+the mode goes back to asynchronous.
+
+Two details of the C++ client make the trap worse:
+
+- `applySettings()` with a fixed delta ticks the world on its own, up to
+  thirty times, waiting for the server to apply the delta. Every tick
+  waits for the timeout of the client, so a client with a sixty second
+  timeout can block for minutes.
+- Turning the mode off while the fixed delta is still set goes through
+  the same loop, and the tick it asks for fails once the world is
+  asynchronous again.
+
+The mode belongs to the cells that tick, not to the whole session: enable
+it, tick, and disable it again in the same cell. To put the world back
+into asynchronous mode, send the fixed delta to null with it - the server
+then applies the change without waiting for a frame:
+
+```java
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+```
+
+A kernel that is interrupted or killed never runs its shutdown hook, so
+this call is also the recovery of a simulator left frozen by a previous
+run.
+
 ### Vehicle
 
 | Python | C++ | Notes |

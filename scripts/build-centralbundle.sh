@@ -1,10 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 
-# Configurações
-#
-# A versão é lida do POM, para que o bundle nunca saia com uma versão
-# diferente da que foi compilada.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(tr -d '\r\n' < "$ROOT/pom.xml" \
     | grep -o 'carla-simulator-javacpp</artifactId>[[:space:]]*<version>[^<]*' \
