@@ -7,13 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.time.Duration;
 
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.Ports;
+import org.bytedeco.javacpp.Loader;
 import org.carla.javacpp.agents.navigation.GlobalRoutePlanner;
 import org.carla.javacpp.agents.navigation.GlobalRoutePlanner.RoadOption;
+import org.carla.javacpp.binding.CarlaNative;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -22,8 +25,6 @@ import org.testcontainers.containers.ContainerLaunchException;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.WaitStrategy;
 import org.testcontainers.containers.wait.strategy.WaitStrategyTarget;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 /**
@@ -34,16 +35,20 @@ import org.testcontainers.utility.DockerImageName;
  * to it through the mapped port.</p>
  *
  * <pre>
- * mvn -Pnative -Pcontainer-tests verify
+ * mvn -Pnative test
  * </pre>
+ *
+ * <p>The class is skipped, and not failed, when the environment cannot
+ * run it: the assumption of {@link #startTheServer()} needs Docker and
+ * the native library of this platform. The other tests of the suite
+ * keep running either way.</p>
  *
  * <p>The image is about 8.6 GB and is pulled on the first run. It can be
  * changed with {@code -Dcarla.container.image=<image>}, and the Docker
  * runtime used for it with {@code -Dcarla.container.runtime=<runtime>}
  * (an empty value uses the default runtime of the daemon).</p>
  */
-@Testcontainers(disabledWithoutDocker = true)
-final class CarlaContainerIT {
+final class CarlaContainerTest {
 
     private static final int RPC_PORT = 2000;
     private static final int STREAMING_PORT = 2001;
@@ -52,7 +57,6 @@ final class CarlaContainerIT {
     private static final Duration CLIENT_TIMEOUT = Duration.ofMinutes(2);
     private static final long SHM_SIZE = 8L * 1024 * 1024 * 1024;
 
-    @Container
     private static final GenericContainer<?> CARLA = carlaContainer();
 
     /**
@@ -131,17 +135,50 @@ final class CarlaContainerIT {
         return null;
     }
 
+    /**
+     * Starts the server and connects to it.
+     *
+     * <p>The two assumptions are the gate of the class: without Docker
+     * there is no server to talk to, and without the native library of
+     * this platform the client cannot load it. A failed assumption skips
+     * the tests instead of failing them, so the suite still runs on a
+     * machine that has neither.</p>
+     */
     @BeforeAll
-    static void connect() {
+    static void startTheServer() {
+        assumeTrue(DockerClientFactory.instance().isDockerAvailable(),
+                "Docker is not available: the CARLA container tests are skipped");
+        assumeTrue(nativeLibraryIsBuilt(),
+                "the native library was not built for this platform: run the tests with -Pnative");
+
+        CARLA.start();
+
         client = new Client(CARLA.getHost(), CARLA.getMappedPort(RPC_PORT));
         client.setTimeout(CLIENT_TIMEOUT);
     }
 
+    /**
+     * Whether the native library of this platform is on the classpath.
+     *
+     * <p>It is built by the {@code native} profile and lands in the
+     * output directory of the project; the main jar leaves it out on
+     * purpose, because the platform jar carries it.</p>
+     */
+    private static boolean nativeLibraryIsBuilt() {
+        String platform = Loader.getPlatform();
+        String file = platform.startsWith("windows") ? "jniCarlaNative.dll" : "libjniCarlaNative.so";
+        return CarlaNative.class.getResource(
+                "/org/carla/javacpp/binding/" + platform + "/" + file) != null;
+    }
+
     @AfterAll
-    static void disconnect() {
+    static void stopTheServer() {
         if (client != null) {
             client.close();
             client = null;
+        }
+        if (CARLA.isRunning()) {
+            CARLA.stop();
         }
     }
 
@@ -219,7 +256,7 @@ final class CarlaContainerIT {
     }
 
     @Test
-    void spawnsAWalkerAndDrivesIt() {
+    void spawnsAWalkerAndDrivesIt() throws InterruptedException {
         try (var world = client.getWorld();
              var blueprints = world.getBlueprintLibrary()) {
             var location = world.getRandomLocationFromNavigation();
@@ -232,7 +269,15 @@ final class CarlaContainerIT {
                     new Transform(location.get(), new Rotation(0.0, 0.0, 0.0)))) {
                 assertNotNull(walker);
                 walker.applyControl(WalkerControl.forward(1.0f));
-                assertEquals(1.0f, walker.getWalkerControl().directionX(), 1.0e-6);
+
+                // The control is read from the last frame the client
+                // received, so it only shows up on the next one.
+                var control = walker.getWalkerControl();
+                for (int i = 0; i < 100 && Math.abs(control.directionX() - 1.0f) > 1.0e-6; i++) {
+                    Thread.sleep(100);
+                    control = walker.getWalkerControl();
+                }
+                assertEquals(1.0f, control.directionX(), 1.0e-6);
             }
         }
     }

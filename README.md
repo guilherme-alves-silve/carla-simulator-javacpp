@@ -333,8 +333,8 @@ above and running the container tests:
   on the port 2002. The world is delivered through that streaming
   connection: if it is not reachable, `client.getWorld()` times out
   even though the RPC answers. A container has to publish those two
-  ports on the same numbers of the host — which is what the
-  `container-tests` profile does.
+  ports on the same numbers of the host — which is what the container
+  tests do.
 
 - **The walker AI controller needs the walker as its parent.** It is
   created with `world.spawnWalkerController(blueprint, transform,
@@ -656,11 +656,10 @@ requires explicit profiles.
 
 | Command | What runs | Prerequisites |
 |---|---|---|
-| `mvn test` | Pure Java unit tests (60 tests) — value object field access, builder semantics, validation, exception types, and the parts of the API that do not call into `CarlaNative` | None |
+| `mvn test` | Pure Java unit tests (67 tests) — value object field access, builder semantics, validation, exception types, and the parts of the API that do not call into `CarlaNative` | None |
 | `mvn -Pnative -Pintegration-tests verify` | All unit tests + native-bridge round-trip tests (`ValueTypesIT`, `WorldSettingsIT`, `WeatherParametersIT`) + CARLA integration tests (`CarlaConnectionIT`, `CarlaSpawnSensorIT`) | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR`; CARLA simulator running on `localhost:2000` |
-| `mvn -Pnative test` | All unit tests + native-bridge round-trip tests (no CARLA tests) | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR` |
+| `mvn -Pnative test` | All unit tests + the container integration tests (`CarlaContainerTest`) — the same API, against a CARLA server started as a container | `carla-sdk/` on `CARLA_INCLUDE_DIR` / `CARLA_LIB_DIR`; Docker for the container tests, which are skipped without it |
 | `mvn -Pintegration-tests verify` | All unit tests + CARLA integration tests (no native marshalling tests, so the `.dll` is never built) | CARLA simulator running on `localhost:2000` |
-| `mvn -Pnative -Pcontainer-tests verify` | The container integration tests (`CarlaContainerIT`) — the same API, against a CARLA server started as a container | Docker and an NVIDIA GPU; the `carlasim/carla:0.9.16` image (~8.6 GB, pulled on the first run) |
 
 The native-bridge round-trip tests live under
 `src/integration-test/java/` because they pull in the
@@ -681,12 +680,12 @@ be added as `*IT` classes.
 
 ### Tests with Testcontainers
 
-`src/container-test/java/` holds the tests that need no simulator on the
-host: Testcontainers starts the official CARLA image and the tests talk
-to it through the mapped port.
+`src/test/java/.../CarlaContainerTest.java` holds the tests that need
+no simulator on the host: Testcontainers starts the official CARLA image
+and the tests talk to it through the mapped port.
 
 ```bash
-mvn -Pnative -Pcontainer-tests verify
+mvn -Pnative test
 ```
 
 - The image is `carlasim/carla:0.9.16`, the exact version the project
@@ -701,7 +700,11 @@ mvn -Pnative -Pcontainer-tests verify
   numbers of the container: the client of CARLA always looks for the
   streaming there (see the gotchas above). They have to be free.
 - `-Dcarla.container.image=<image>` changes the image.
-- Without Docker the tests are skipped instead of failing.
+- **Without Docker the tests are skipped, not failed.** The class is
+  gated by two JUnit assumptions: one needs a Docker daemon, the other
+  needs the native library of this platform (the `native` profile
+  builds it). A failed assumption skips the tests, so `mvn test` stays
+  green on a machine that has neither.
 
 The tests cover the connection, the map, the topology, the route
 planner, the spawn of a vehicle (including the frame the client reads

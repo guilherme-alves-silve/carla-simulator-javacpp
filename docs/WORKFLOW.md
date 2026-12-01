@@ -333,17 +333,18 @@ src/integration-test/java
 
 ### Tests with Testcontainers
 
-The tests that need no simulator on the host live under:
+The tests that need no simulator on the host live with the unit tests,
+under:
 
 ```text
-src/container-test/java
+src/test/java
 ```
 
 They start the official CARLA image as a container with Testcontainers
 and talk to it through the mapped port:
 
 ```powershell
-mvn -Pnative -Pcontainer-tests verify
+mvn -Pnative test
 ```
 
 - The image is `carlasim/carla:0.9.16`, the version the project
@@ -355,7 +356,9 @@ mvn -Pnative -Pcontainer-tests verify
   `-Dcarla.container.runtime=<runtime>` to force a runtime, or an empty
   value to use the default runtime of the daemon.
 - `-Dcarla.container.image=<image>` changes the image.
-- Without Docker the tests are skipped instead of failing.
+- Without Docker the tests are skipped instead of failing: the class is
+  gated by JUnit assumptions, one for the Docker daemon and one for the
+  native library of the platform (built by the `native` profile).
 
 The server of the image renders offscreen, so the container is started
 with `-RenderOffScreen` and without sound.

@@ -92,6 +92,17 @@ To stop it:
 docker rm -f carla
 ```
 
+The integration tests of the repository start the same server by
+themselves, so a simulator running on the host is not needed for them:
+
+```bash
+mvn -Pnative test
+```
+
+They are skipped, and not failed, when Docker is not available or when
+the native library of the platform was not built — see the *Tests with
+Testcontainers* section of the [README](../README.md).
+
 ## 3. Run the notebooks
 
 ```bash
