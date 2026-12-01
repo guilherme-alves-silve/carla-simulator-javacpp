@@ -531,12 +531,14 @@ bash scripts/build-javacpp.sh
 ```
 
 The Linux script assembles the SDK from the CARLA source tree, so
-`CARLA_SOURCE` has to point at a tree where `make setup` already ran:
-that is where the CARLA dependencies package lands, with the third party
-headers (boost, Eigen, rpclib, Recast) and the Linux libraries. A tree
-that never ran `make setup` has no
-`Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies`, and the script stops
-with the name of the missing header. The tree built by
+`CARLA_SOURCE` has to point at a tree where `make setup` **and**
+`make LibCarla` already ran: that is where the CARLA dependencies
+package lands, with the third party headers (boost, Eigen, rpclib,
+Recast), and where the client and the rpc libraries are built. A tree
+that never ran them has no
+`Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies` and no
+`libcarla_client.a`, and the script stops with the name of the missing
+header or library. The tree built by
 [`scripts/build-libcarla.sh`](scripts/build-libcarla.sh) is the right
 one:
 
@@ -545,6 +547,10 @@ export CARLA_SOURCE=~/carla-simulator/carla-source-full-0.9.16
 export CARLA_SDK=~/carla-sdk
 bash scripts/build-javacpp.sh
 ```
+
+The headers can also be reused from an SDK that is already assembled
+(`ASSEMBLE_SDK=0`), as long as it has the boost and the Eigen headers
+and the Linux client libraries.
 
 Both accept the same options in their own idiom; the useful ones are:
 

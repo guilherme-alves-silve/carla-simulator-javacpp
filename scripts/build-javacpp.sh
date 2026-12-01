@@ -75,6 +75,21 @@ if [[ "$ASSEMBLE_SDK" == "1" ]]; then
     find "$DEPENDENCIES/lib" -maxdepth 1 \
         \( -name "*.a" -o -name "*.so*" \) -exec cp -f {} "$SDK/lib/" \; 2>/dev/null || true
 
+    # The client and the rpc libraries are the ones built by "make
+    # LibCarla": they land in the Build tree of the source, and the link
+    # needs them by name (libcarla_client.a, librpc.a).
+    find "$CARLA_SOURCE/Build" -name 'libcarla_client.a' \
+        -exec cp -f {} "$SDK/lib/" \; 2>/dev/null || true
+    find "$CARLA_SOURCE/Build" -name 'librpc.a' \
+        -exec cp -f {} "$SDK/lib/" \; 2>/dev/null || true
+
+    # The boost headers of the build ("make setup" builds them under
+    # Build) come on top of the ones of the dependencies package.
+    BOOST_INSTALL="$(find "$CARLA_SOURCE/Build" -maxdepth 1 -iname 'boost-*-install' 2>/dev/null | head -n1)"
+    if [[ -n "$BOOST_INSTALL" && -d "$BOOST_INSTALL/include" ]]; then
+        cp -r "$BOOST_INSTALL/include/." "$SDK/include/"
+    fi
+
     echo "Searching shared objects (.so)..."
     find "$CARLA_SOURCE" -type f -name "*.so*" -exec cp -f {} "$SDK/bin/" \; 2>/dev/null || true
 
@@ -104,6 +119,21 @@ for header in carla/client/Client.h boost/version.hpp Eigen/Core; do
         echo "CARLA dependencies package, downloaded by 'make setup' in the CARLA" >&2
         echo "source tree. Point CARLA_SOURCE at a tree that has it:" >&2
         echo "  Unreal/CarlaUE4/Plugins/Carla/CarlaDependencies/include" >&2
+        exit 1
+    fi
+done
+
+# The link needs the client and the rpc libraries, the ones built by
+# "make LibCarla". Without them the linker fails with "cannot find
+# -lcarla_client", which says nothing about the Build tree they come
+# from.
+for library in libcarla_client.a librpc.a; do
+    if [[ ! -e "$SDK/lib/$library" ]]; then
+        echo "Missing library in the SDK: $SDK/lib/$library" >&2
+        echo "The client libraries are built by 'make LibCarla' in the CARLA source," >&2
+        echo "and land under its Build tree:" >&2
+        echo "  Build/libcarla-client-build.release/LibCarla/cmake/client" >&2
+        echo "  Build/libcarla-rpc-build.release/LibCarla/cmake/rpc" >&2
         exit 1
     fi
 done
