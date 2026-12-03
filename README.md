@@ -8,7 +8,7 @@ CARLA Simulator Running in Java:
 
 ![CARLA Simulator Running in Java](docs/carla_simulator_demo_java.gif)
 
-Route planning with the 0.3.0 API: `Map.getTopology()` returns the road
+Route planning with the 0.3.0 API: `MapTopology.getTopology()` returns the road
 network in a single round trip and `GlobalRoutePlanner.traceRoute()` plans a
 route on it. The animation below is the live simulator — the vehicle drives
 the route the planner returned, the panel on the right shows the values of
@@ -238,12 +238,12 @@ Implemented surface:
 The complete list of what is still missing, against the Python client of
 CARLA 0.9.16, is in [docs/API-GAPS.md](docs/API-GAPS.md).
 
-### Map, topology and waypoints
+### MapTopology, topology and waypoints
 
-- `Map.getName()`
-- `Map.getWaypoint(Location)` / `Map.getWaypoint(Location, projectToRoad)`
-- `Map.generateWaypoints(distance)`
-- `Map.getTopology()` — the whole road network in one round trip
+- `MapTopology.getName()`
+- `MapTopology.getWaypoint(Location)` / `MapTopology.getWaypoint(Location, projectToRoad)`
+- `MapTopology.generateWaypoints(distance)`
+- `MapTopology.getTopology()` — the whole road network in one round trip
 - `Topology.segments()` / `Topology.size()`
 - `Waypoint.getId()` / `Waypoint.getRoadId()` / `Waypoint.getSectionId()` / `Waypoint.getLaneId()` / `Waypoint.getDistance()`
 - `Waypoint.getTransform()` / `Waypoint.isJunction()` / `Waypoint.getLaneWidth()`
@@ -329,6 +329,29 @@ above and running the container tests:
   comes from `world.getActor(id)`, `world.getSpectator()` or
   `world.getActors()` — is only released, never destroyed.
 
+- **The listener of a sensor has to be gone before the handle is
+  freed.** A sensor that is listened to runs a thread of its own, and
+  that thread is blocked inside the native poll when the sensor is
+  closed. An interrupt does not wake a thread that waits in native
+  code, so freeing the handle in the meantime is a use after free: it
+  takes the whole JVM down with an `EXCEPTION_ACCESS_VIOLATION` inside
+  the `PollEvent` of the native library. `stop()` waits for the thread
+  before it returns, and `close()` calls it before it frees the
+  handle — measured: the close took the 262 ms of the poll, and the
+  thread was gone the moment it returned.
+
+- **A C++ exception of the CARLA client takes the JVM down.** The bridge
+  does not translate the exceptions of the C++ client: one that crosses
+  the JNI boundary terminates the JVM with the exit code `0xc0000409`,
+  and Java cannot catch it. The case that shows up in real use is the
+  destroy of a vehicle that the traffic manager drives — the client
+  asks the server for the state of an actor the server has already
+  given away, and the answer throws. Turn the autopilot off before the
+  destroy (`vehicle.setAutopilot(false)`) and the traffic manager lets
+  the vehicle go: the destroy of every vehicle of a traffic of a
+  hundred then works without a hiccup. The other case is
+  `client.getWorld()` against a server that is not ready yet.
+
 - **The AI controller of a walker leaves with the walker.** While it
   drives the walker, the controller lives in a registry of its own on
   the server: `destroy()` on it answers "not found", and the server
@@ -411,7 +434,7 @@ is the stable one of Java 8.
 
 JavaCPP is pinned to `1.5.10` in `pom.xml`.
 
-`Map` and `Waypoint` are wrappers over the original CARLA C++ client API (`carla::client::Map` and `carla::client::Waypoint`). They are exposed so Java route planning code can stay close to the Python API instead of reimplementing map access from scratch.
+`MapTopology` and `Waypoint` are wrappers over the original CARLA C++ client API (`carla::client::Map` and `carla::client::Waypoint`). They are exposed so Java route planning code can stay close to the Python API instead of reimplementing map access from scratch.
 
 Do not commit `carla-sdk/`, `CARLA_*/`, `target/`, `tools/`, JARs, or DLLs.
 
@@ -691,7 +714,7 @@ src/main/java/org/carla/javacpp/examples/java/CarlaRoutePlanningAnimation.java
 `CarlaLateralOffsetAnimation` and `CarlaRoutePlanningAnimation` are the
 examples the animations of this README come from: they drive a vehicle in
 the live simulator and write the frames of the route planning
-(`GlobalRoutePlanner`, `Map.getTopology()`) and of the lateral offset
+(`GlobalRoutePlanner`, `MapTopology.getTopology()`) and of the lateral offset
 (`GlobalRoutePlanner.lateralOffset`).
 
 The corresponding original Python examples copied from CARLA are under:
@@ -719,6 +742,7 @@ real CARLA server and print what they get back.
 | `03_pedestrians` | walking a pedestrian by hand and letting the AI controller walk it |
 | `04_location_anomaly_and_rl` | why `getLocation()` reads `(0,0,0)` right after a spawn, and a pure RL loop by hand |
 | `05_rl_environment` | the `CarlaEnv` of the **java-rl-dqn-to-rainbow** project inside the notebook |
+| `06_sensors` | the sensors of CARLA, ported from the official video *An in depth look at CARLA's sensors*: a camera with a callback and its window, the catalog of the cameras, the LIDAR and the collision sensor |
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File notebooks\install-kernel.ps1

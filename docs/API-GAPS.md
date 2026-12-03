@@ -19,7 +19,7 @@ map. Everything marked as bound is covered by a test.
 | `Actor` | id, type id, transform, location, velocity, angular velocity, acceleration, the physics switch, the alive/dormant/active states, the destruction, the parent, the vehicle and the walker controls |
 | `Vehicle` | `applyControl`, `setAutopilot` |
 | `Walker` | `applyControl`, `getWalkerControl`, the AI controller |
-| `Map` | name, waypoints, the topology, the generated waypoints |
+| `MapTopology` | name, waypoints, the topology, the generated waypoints |
 | `Waypoint` | ids, distance, transform, junction flag, lane width, next, previous, left, right |
 | `Topology` | the segments of the road network |
 | Sensors | RGB camera, collision sensor, LIDAR, with their listeners |
@@ -162,6 +162,47 @@ answers that the actor is invalid, `destroy()` returns `false`, and the
 actor stays on the server. Wait for the actor to show up in
 `world.getActors()` before destroying it.
 
+**The listener of a sensor has to be gone before the handle is
+freed.** A sensor that is listened to runs a background thread that polls
+the server in native code (`Camera.listen`, `CollisionSensor.listen`,
+`LidarSensor.listen`). `close()` frees the native handle, and the thread
+is blocked inside the native poll when that happens: an interrupt does
+not wake a thread that waits in native code. The native wait has a
+timeout (250 ms), so the thread leaves the poll on its own — but only
+after the wait. Freeing the handle in the meantime is a use after free,
+and it takes the whole JVM down with an `EXCEPTION_ACCESS_VIOLATION`
+inside the `PollEvent` of the native library.
+
+`stop()` therefore waits for the thread before it returns, and `close()`
+calls it before it frees the handle. Measured on the fix: `close()` took
+262 ms (the timeout of the poll) and the listener thread was gone the
+moment it returned; without the wait it returned in 3 ms and the thread
+was still polling the freed handle.
+
+**A C++ exception of the client takes the JVM down.** The bridge does not
+translate the exceptions of the C++ client of CARLA: one that crosses
+the JNI boundary terminates the JVM with the exit code `0xc0000409`, and
+there is nothing Java can catch. Two calls hit it in real use:
+
+- `Actor.destroy()` on a vehicle that the **traffic manager** drives. The
+  client asks the server for the state of the actor, the server has
+  already given it away, and the answer throws. Measured: the crash
+  happens on the fifth vehicle of a traffic of a hundred, the exit code
+  is `0xc0000409`, and the process leaves no error in Java. The
+  workaround is to turn the autopilot off before the destroy
+  (`vehicle.setAutopilot(false)`), and the traffic manager lets the
+  vehicle go: with that, every vehicle of the traffic is destroyed
+  without a hiccup.
+- `Client.getWorld()` when the server is **not ready yet**. The world
+  arrives through the streaming connection of the port 2001, and the
+  client throws when the server has no world to give.
+
+The fix is in the native layer: every call of the bridge that talks to
+the server has to catch the exception and return a value the Java side
+knows how to handle (`false`, an empty list, a null handle). It is the
+same class of problem as the listener of a sensor, and it is the reason
+the `CarlaContainerTest` of the container is not enough to catch it.
+
 **The AI controller of a walker leaves with the walker.** The controller
 is a child of the walker it drives, and the server keeps it in a
 registry of its own: while it drives the walker, `destroy()` on the
@@ -239,7 +280,7 @@ run.
 | `apply_batch()` / `apply_batch_sync()` | `ApplyBatch()` | A batch of commands in a single round trip. |
 | `get_trafficmanager()` | `GetInstanceTM()` | The traffic manager of the server. |
 
-### Map
+### MapTopology
 
 | Python | C++ | Notes |
 | --- | --- | --- |
