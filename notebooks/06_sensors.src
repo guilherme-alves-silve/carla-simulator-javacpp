@@ -1,0 +1,459 @@
+// Notebook 06 - the sensors of CARLA, ported from the official video
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+import java.awt.GraphicsEnvironment;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.imageio.ImageIO;
+import javax.swing.ImageIcon;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+
+import org.carla.javacpp.api.Camera;
+import org.carla.javacpp.api.CameraImageListener;
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.CollisionSensor;
+import org.carla.javacpp.api.LidarSensor;
+import org.carla.javacpp.api.LidarSensorOptions;
+import org.carla.javacpp.api.Location;
+import org.carla.javacpp.api.Rotation;
+import org.carla.javacpp.api.Transform;
+import org.carla.javacpp.api.Vehicle;
+import org.carla.javacpp.api.World;
+%%%
+#MD # Notebook 06 — The sensors of CARLA, ported from the official video
+
+Goal: walk through the sensors of CARLA the way the official video does — a camera with a callback, the other camera types, the LIDAR, the RADAR and the rest — but in Java, through the kernel.
+
+**Reference:** [An in depth look at CARLA's sensors](https://www.youtube.com/watch?v=om8klsBj4rc) — CARLA Simulator, 13/06/2022, 27:45. The chapters of the video are the titles of the cells below:
+
+| Chapter of the video | Cell |
+| --- | --- |
+| 4:00 Boilerplate code | the client, the world, the vehicle and the spectator |
+| 4:30 Set up sensor offset | the transform of the camera |
+| 6:15 Setting up the sensor callback | the listener and the window |
+| 8:10 Setting up the camera | the spawn and the `listen` |
+| 8:52 Set up OpenCV window | the Swing window that replaces `cv2.imshow` |
+| 10:00 Other camera types | the catalog of the cameras, and what Java can read |
+| 16:00 LIDAR and RADAR | the point cloud and its colors |
+| 20:40 Other sensors | the collision sensor |
+
+The code of the video is the Python of CARLA. This notebook is the same code in Java: the comments of the cells quote the Python they port.
+
+The documentation of the sensors: https://carla.readthedocs.io/en/latest/core_sensors/
+%%%
+// 4:00 - Boilerplate code.
+//
+// The Python of the video:
+//     client  = carla.Client('localhost', 2000)
+//     world   = client.get_world()
+//     bp      = world.get_blueprint_library().filter('vehicle.*')[0]
+//     vehicle = world.try_spawn_actor(bp, world.get_map().get_spawn_points()[0])
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
+var world = client.getWorld();
+// RECOVERY: a previous run may have left the world in synchronous mode -
+// a kernel that was interrupted or killed never runs its shutdown hook. In
+// synchronous mode the server only advances the simulation when a client
+// ticks it, so the simulator freezes. The fixed delta goes to null with
+// the mode: the server then applies the change without waiting for a
+// frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+var blueprints = world.getBlueprintLibrary();
+var vehicleBlueprint = blueprints.filter("vehicle.*").get(0);
+var spawnPoint = world.getSpawnPoints().get(0);
+var vehicle = world.trySpawnVehicle(vehicleBlueprint, spawnPoint);
+if (vehicle == null) {
+  throw new IllegalStateException("the vehicle was not spawned at " + spawnPoint.location());
+}
+System.out.println("vehicle = " + vehicle.getId() + " (" + vehicle.getTypeId() + ") at " + spawnPoint.location());
+%%%
+// The spectator behind the vehicle, the way the boilerplate of the video
+// does it: the spawn is visible in the window of the simulator.
+var spectator = world.getSpectator();
+var vehicleTransform = vehicle.getTransform();
+var behind = new Location(
+    vehicleTransform.location().x() - 8.0,
+    vehicleTransform.location().y(),
+    vehicleTransform.location().z() + 4.0);
+spectator.setTransform(new Transform(behind, vehicleTransform.rotation()));
+System.out.println("spectator = " + spectator.getTransform().location());
+%%%
+// 4:30 - The offset of the sensor. The transform is relative to the
+// parent, so the camera floats above and behind the vehicle.
+//
+// The Python of the video:
+//     camera_init_trans = carla.Transform(carla.Location(z=2.5, x=-3), carla.Rotation())
+var cameraTransform = new Transform(new Location(-3.0, 0.0, 2.5), new Rotation(0.0, 0.0, 0.0));
+System.out.println("camera transform = " + cameraTransform.location()
+    + " | pitch " + cameraTransform.rotation().pitch());
+%%%
+// 6:15 - The callback of the sensor.
+//
+// The Python of the video:
+//     def camera_callback(image, data_dict):
+//         data_dict['image'] = np.reshape(np.copy(image.raw_data), (image.height, image.width, 4))
+//
+// In Java the callback is a CameraImageListener. The library already does
+// the reshape - the frame arrives as a BGRA buffer, in the order B, G, R,
+// A - and hands it over as a CameraImage.
+//
+// The window of the video is a window of OpenCV. Here it is a window of
+// Swing: the same idea, the frame of the sensor in a window of its own,
+// next to the window of the simulator.
+var frames = new AtomicInteger();
+var lastFrame = new AtomicReference<BufferedImage>();
+var viewer = new AtomicReference<JLabel>();
+var viewerWindow = new AtomicReference<JFrame>();
+var outputDir = Paths.get("out").toAbsolutePath();
+try {
+  Files.createDirectories(outputDir);
+} catch (IOException e) {
+  System.out.println("could not create " + outputDir + ": " + e);
+}
+if (GraphicsEnvironment.isHeadless()) {
+  System.out.println("no display: the frames are recorded, but there is no window to show them");
+} else {
+  SwingUtilities.invokeLater(() -> {
+    var label = new JLabel();
+    var window = new JFrame("CARLA RGB camera - the window of the video");
+    window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+    window.setSize(820, 640);
+    window.add(label);
+    window.setVisible(true);
+    viewer.set(label);
+    viewerWindow.set(window);
+  });
+}
+%%%
+// 8:10 - The camera, and the listen.
+//
+// The Python of the video:
+//     camera_bp = bp_lib.find('sensor.camera.rgb')
+//     camera    = world.spawn_actor(camera_bp, camera_init_trans, attach_to=vehicle)
+//     camera.listen(lambda image: camera_callback(image, camera_data))
+//
+// The library spawns the RGB camera with a method of its own: the
+// blueprint, the size of the image and the field of view are the
+// parameters.
+var camera = world.spawnRgbCamera(vehicle, cameraTransform, 800, 600, 90.0);
+camera.listen(image -> {
+  var buffered = image.toBufferedImage();
+  frames.incrementAndGet();
+  lastFrame.set(buffered);
+  // the window of the video (cv2.imshow)
+  var label = viewer.get();
+  if (label != null) {
+    SwingUtilities.invokeLater(() -> label.setIcon(new ImageIcon(buffered)));
+  }
+  // The recording: the frames of the sensor on the disk, named after the
+  // frame of the simulation.
+  //
+  // Every tenth frame is kept, and the last one always, so the notebook
+  // can show it. The PNG is written by the thread of the listener, and the
+  // encoding of a 800x600 image is not cheap: writing every frame would
+  // make the listener the slowest part of the pipeline, and the frames
+  // would pile up in the queue of the server.
+  try {
+    if (image.frame() % 10 == 0) {
+      ImageIO.write(buffered, "png", outputDir.resolve(String.format(Locale.ROOT, "frame_%05d.png", image.frame())).toFile());
+      ImageIO.write(buffered, "png", outputDir.resolve("last.png").toFile());
+    }
+  } catch (IOException e) {
+    System.out.println("could not write the frame: " + e);
+  }
+});
+System.out.println("camera = " + camera.getId());
+%%%
+// The traffic of the video: a hundred vehicles on the road, all of them
+// on the autopilot.
+//
+//     for i in range(100):
+//         vehicle_bp = random.choice(bp_lib.filter('vehicle'))
+//         npc = world.try_spawn_actor(vehicle_bp, random.choice(spawn_points))
+//     for v in world.get_actors().filter('vehicle.*'):
+//         v.set_autopilot(True)
+//
+// The spawn point of a vehicle can be taken, and the server refuses the
+// spawn: the video ignores the failure and so does this cell.
+var traffic = new ArrayList<Vehicle>();
+var vehicleBlueprints = blueprints.filter("vehicle.*");
+var spawnPoints = world.getSpawnPoints();
+var random = new Random(2026);
+for (int i = 0; i < 100; i++) {
+  var bp = vehicleBlueprints.get(random.nextInt(vehicleBlueprints.size()));
+  var spawn = spawnPoints.get(random.nextInt(spawnPoints.size()));
+  var npc = world.trySpawnVehicle(bp, spawn);
+  if (npc != null) {
+    npc.setAutopilot(true);
+    traffic.add(npc);
+  }
+}
+System.out.println("traffic = " + traffic.size() + " vehicles on the autopilot (of 100 tries)");
+%%%
+// 8:52 - The vehicle runs, and the world ticks: a frame of the sensor
+// comes with every tick.
+//
+// The Python of the video:
+//     while True:
+//         world.tick()
+//
+// The loop of the video never ends. Here it has a counter, so the
+// notebook can go on. The synchronous mode is on while the loop runs (the
+// ticks below are the only frames the simulation gets) and it goes back
+// to the asynchronous mode at the end of the cell.
+vehicle.setAutopilot(true);
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+int ticks = 300;
+for (int tick = 1; tick <= ticks; tick++) {
+  world.tick();
+}
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+// the last frames are still on their way from the server
+Thread.sleep(500);
+System.out.println(String.format(Locale.ROOT, "%d ticks | %d frames from the camera | %s", ticks, frames.get(), vehicle.getLocation()));
+%%%
+#MD The listener does not get every frame of the server: the sensor keeps only the **last** one, and the listener polls for it. A frame that arrives while the callback is still busy is dropped - the count above is the number of frames the callback really received, not the number of ticks.
+
+The last frame the camera sent. The callback wrote it to `out/last.png`, next to this notebook:
+
+![the last frame of the RGB camera](out/last.png)
+%%%
+// 10:00 - The other camera types.
+//
+// The Python of the video:
+//     for bp in bp_lib.filter('sensor.camera.*'):
+//         print(bp.id)
+//
+// The catalog comes from the server itself, so it is complete. What Java
+// cannot do yet is READ the frames of the cameras that are not the RGB
+// one - the markdown below says why.
+var cameraBlueprints = blueprints.filter("sensor.camera.*");
+System.out.println("cameras of the server = " + cameraBlueprints.size());
+for (var bp : cameraBlueprints) {
+  System.out.println("  " + bp.getId() + (bp.getId().equals("sensor.camera.rgb") ? "   <- the one Java reads" : ""));
+}
+%%%
+#MD ### The gap of the other cameras
+
+The server has six cameras: **RGB**, **depth**, **semantic segmentation**, **instance segmentation**, **optical flow** and the **DVS** (the dynamic vision sensor). The Java binding reads the frames of the RGB one only.
+
+The reason is in the native layer, not in Java. `WorldHandle::SpawnRgbCamera` (`src/main/cpp/CarlaBridge.cpp`) looks the blueprint up by name — `sensor.camera.rgb` — and the handle it returns is the only one that can listen to an image. The handle of the sensor has no public constructor in the generated binding, so Java cannot build one for another blueprint.
+
+One function that takes the id of the blueprint (`SpawnCamera(blueprint_id, ...)`) instead of a hardcoded one is enough to open the other five. The data would arrive the same way: `carla::sensor::data::Image` carries the raw buffer of every camera, and each one has its own encoding — the tag of the semantic segmentation, the 24 bits of the depth, the events of the DVS — the same treatment the Python callback of the video gives each of them.
+%%%
+// 16:00 - The LIDAR, with the attributes of the video.
+//
+// The Python of the video:
+//     lidar_bp = bp_lib.find('sensor.lidar.ray_cast')
+//     lidar_bp.set_attribute('range', '100.0')
+//     lidar_bp.set_attribute('noise_stdddev', '0.1')
+//     lidar_bp.set_attribute('upper_fov', '15.0')
+//     lidar_bp.set_attribute('lower_fov', '-25.0')
+//     lidar_bp.set_attribute('channels', '64.0')
+//     lidar_bp.set_attribute('rotation_frequency', '20.0')
+//     lidar_bp.set_attribute('points_per_second', '500000')
+//     lidar_init_trans = carla.Transform(carla.Location(z=2))
+//     lidar = world.spawn_actor(lidar_bp, lidar_init_trans, attach_to=vehicle)
+//
+// The options of the binding carry every attribute of the blueprint
+// except the noise: the six of them are read from the blueprint of the
+// server, and the noise stays at its default.
+var lidarOptions = new LidarSensorOptions(64, 100.0, 500_000, 20.0, 15.0, -25.0);
+var lidar = world.spawnLidar(
+    vehicle,
+    new Transform(new Location(0.0, 0.0, 2.0), new Rotation(0.0, 0.0, 0.0)),
+    lidarOptions);
+var lidarFrames = new AtomicInteger();
+lidar.listen(measurement -> lidarFrames.incrementAndGet());
+System.out.println("lidar = " + lidar.getId() + " (" + lidarOptions.channels() + " channels, "
+    + lidarOptions.range() + " m of range, " + lidarOptions.pointsPerSecond() + " points/s, "
+    + lidarOptions.rotationFrequency() + " Hz, fov " + lidarOptions.lowerFov() + ".." + lidarOptions.upperFov() + ")");
+%%%
+// The point cloud, with the colors of the video.
+//
+// The Python of the video:
+//     def lidar_callback(point_cloud, point_list):
+//         data = np.copy(np.frombuffer(point_cloud.raw_data, dtype=np.dtype('f4')))
+//         data = np.reshape(data, (int(data.shape[0] / 4), 4))
+//         intensity = data[:, -1]
+//         intensity_col = 1.0 - np.log(intensity) / np.log(np.exp(-0.004 * 100))
+//         int_color = np.c_[np.interp(intensity_col, VID_RANGE, VIRIDIS[:, 0]), ...]
+//         points = data[:, :-1]
+//         point_list.points = o3d.utility.Vector3dVector(points)
+//
+// The video renders the cloud in an Open3D window. Open3D is not Java,
+// and the binding has no viewer: the closest thing the bridge has is the
+// debug helper of the world, which draws the shapes in the world of the
+// simulator. The points are drawn there, one by one, with the color of
+// the ramp.
+//
+// The ramp of the video is the colormap "plasma" of matplotlib, sampled
+// in nine anchors here and interpolated in between.
+final float[][] PLASMA = {
+  {0.050f, 0.030f, 0.528f}, {0.254f, 0.014f, 0.616f}, {0.418f, 0.001f, 0.658f},
+  {0.563f, 0.052f, 0.642f}, {0.693f, 0.165f, 0.565f}, {0.798f, 0.280f, 0.470f},
+  {0.881f, 0.393f, 0.383f}, {0.949f, 0.518f, 0.296f}, {0.988f, 0.652f, 0.211f}
+};
+var plasma = (java.util.function.DoubleFunction<org.carla.javacpp.api.Color>) t -> {
+  var clamped = Math.max(0.0, Math.min(1.0, t));
+  var scaled = clamped * (PLASMA.length - 1);
+  var low = (int) Math.floor(scaled);
+  var high = Math.min(PLASMA.length - 1, low + 1);
+  var frac = scaled - low;
+  int r = (int) Math.round(255 * (PLASMA[low][0] + frac * (PLASMA[high][0] - PLASMA[low][0])));
+  int g = (int) Math.round(255 * (PLASMA[low][1] + frac * (PLASMA[high][1] - PLASMA[low][1])));
+  int b = (int) Math.round(255 * (PLASMA[low][2] + frac * (PLASMA[high][2] - PLASMA[low][2])));
+  return new org.carla.javacpp.api.Color(r, g, b);
+};
+// The cloud of the sensor, and the points in the world.
+var measurement = lidar.pollMeasurement(2000);
+if (measurement == null) {
+  System.out.println("no cloud yet");
+} else {
+  System.out.println("cloud = " + measurement.pointCount() + " points");
+  var debug = world.getDebugHelper();
+  debug.clearDebugShapes();
+  // The sensor is at the height of 2 meters of the vehicle, and the
+  // vehicle turns around Z: the rotation of CARLA is
+  //     x' = x*cos(yaw) + z*sin(yaw)
+  //     y' = y*cos(yaw) - z*sin(yaw)
+  //     z' = -x*sin(yaw) + z*cos(yaw)
+  var origin = vehicle.getLocation();
+  var yaw = Math.toRadians(vehicle.getTransform().rotation().yaw());
+  var cos = Math.cos(yaw);
+  var sin = Math.sin(yaw);
+  final double HEIGHT = 2.0;
+  // A cloud of 25000 points is 25000 shapes on the server, and one RPC
+  // each: a sample of them is enough to see the shape of the cloud.
+  final int STEP = 50;
+  int drawn = 0;
+  for (int i = 0; i < measurement.pointCount(); i += STEP) {
+    double px = measurement.x(i);
+    double py = measurement.y(i);
+    double pz = measurement.z(i) + HEIGHT;
+    double wx = origin.x() + (px * cos + pz * sin);
+    double wy = origin.y() + (py * cos - pz * sin);
+    double wz = origin.z() + (-px * sin + pz * cos);
+    // the color of the point: the intensity through the log scale of the video
+    double intensity = measurement.intensity(i);
+    double intensityCol = 1.0 - Math.log(intensity) / Math.log(Math.exp(-0.004 * 100));
+    debug.drawPoint(new Location(wx, wy, wz), 0.05f, plasma.apply(intensityCol), 2f, false);
+    drawn++;
+  }
+  System.out.println("points drawn = " + drawn + " (one every " + STEP + " of the cloud)");
+}
+%%%
+#MD ### The RADAR of the video
+
+The Python of the video:
+
+```python
+radar_bp = bp_lib.find('sensor.other.radar')
+radar_bp.set_attribute('horizontal_fov', '30.0')
+radar_bp.set_attribute('vertical_fov', '30.0')
+radar_bp.set_attribute('points_per_second', '10000')
+radar = world.spawn_actor(radar_bp, radar_init_trans, attach_to=vehicle)
+radar.listen(lambda data: radar_callback(data, radar_list))
+
+def radar_callback(data, point_list):
+    radar_data = np.zeros((len(data), 4))
+    for i, detection in enumerate(data):
+        x = detection.depth * math.cos(detection.altitude) * math.cos(detection.azimuth)
+        y = detection.depth * math.cos(detection.altitude) * math.sin(detection.azimuth)
+        z = detection.depth * math.sin(detection.altitude)
+        radar_data[i, :] = [x, y, z, detection.velocity]
+```
+
+**The RADAR is not in the binding yet.** It is another sensor type, with its own handle: a detection carries a depth, an altitude, an azimuth and a velocity — not a point in a cloud. The bridge would need a `RadarSensorHandle` of its own, the way it has one for the LIDAR.
+
+The colormap of the radar in the video is the "winter" one of matplotlib: red stays at zero, green goes from zero to one and blue from one to a half.
+%%%
+// 20:40 - The other sensors.
+//
+// The collision sensor is in the binding: it fires when the vehicle hits
+// something. The GNSS and the lane invasion sensor of the video are not:
+// they are sensor types the bridge does not have yet.
+var collisions = new AtomicInteger();
+var collision = world.spawnCollisionSensor(
+    vehicle,
+    new Transform(new Location(0.0, 0.0, 0.0), new Rotation(0.0, 0.0, 0.0)));
+collision.listen(event -> collisions.incrementAndGet());
+System.out.println("collision sensor = " + collision.getId());
+%%%
+// The three sensors together, with the traffic on the road: the camera
+// sends the frames, the LIDAR sends the point clouds and the collision
+// sensor waits for an impact.
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+for (int tick = 1; tick <= 120; tick++) {
+  world.tick();
+}
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+Thread.sleep(500);
+System.out.println(String.format(Locale.ROOT,
+    "camera: %d frames | lidar: %d clouds | collisions: %d | car at %s",
+    frames.get(), lidarFrames.get(), collisions.get(), vehicle.getLocation()));
+%%%
+// Cleanup: the listeners stop, the sensors leave the simulation, the
+// traffic goes away and the vehicle with them.
+//
+// destroyAndClose() removes the actor from the server and releases the
+// native handle, in the only order that works.
+//
+// The autopilot goes off BEFORE the destroy. A vehicle that the traffic
+// manager drives is destroyed by the server on its own terms, and the
+// client throws when it asks for the state of an actor the server does
+// not know anymore: the exception leaves the native library and takes
+// the whole JVM down (measured: the crash happens on the fifth vehicle
+// of the traffic, with the exit code 0xc0000409). With the autopilot
+// off, the traffic manager lets the vehicle go and all of them are
+// destroyed without a hiccup.
+//
+// The vehicle of the notebook is on the autopilot too - the cell that
+// ticks the world puts it there, so it drives through the traffic of
+// the video - and it needs the same treatment. Without this line the
+// cleanup is the cell that kills the kernel.
+camera.stop();
+lidar.stop();
+collision.stop();
+camera.close();
+lidar.close();
+collision.close();
+for (var npc : traffic) {
+  npc.setAutopilot(false);
+  npc.destroyAndClose();
+}
+vehicle.setAutopilot(false);
+vehicle.destroyAndClose();
+var window = viewerWindow.get();
+if (window != null) {
+  SwingUtilities.invokeLater(window::dispose);
+}
+System.out.println("alive actors = " + world.getActors().size());
+%%%
+#MD ### What the notebook covered, and what is left
+
+| Sensor of the video | In the Java binding | State |
+| --- | --- | --- |
+| RGB camera | `World.spawnRgbCamera`, `Camera.listen`, `Camera.pollImage` | done: the frames, the window and the recording |
+| LIDAR | `World.spawnLidar`, `LidarSensor.listen`, `LidarSensor.pollMeasurement` | done: the cloud and the colors of the video |
+| Collision sensor | `World.spawnCollisionSensor`, `CollisionSensor.listen` | done |
+| Depth camera | — | needs one function in the native layer |
+| Semantic segmentation camera | — | needs one function in the native layer |
+| Instance segmentation camera | — | needs one function in the native layer |
+| Optical flow camera | — | needs one function in the native layer |
+| DVS camera | — | needs one function in the native layer |
+| RADAR | — | needs its own handle: a detection, not a point cloud |
+| GNSS | — | needs its own handle |
+| Lane invasion sensor | — | needs its own handle |

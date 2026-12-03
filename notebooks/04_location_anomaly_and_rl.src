@@ -1,11 +1,30 @@
+// Notebook 04 - the getLocation() anomaly and a hand written pure RL loop
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+//
+// The classes of the java-rl-dqn-to-rainbow project are optional: they are
+// only on the classpath when the project was built and added to it.
+import java.time.Duration;
+import java.util.Locale;
+
+import br.com.guialves.rflr.execs.carla.CarlaEnvConfig;
+import br.com.guialves.rflr.execs.carla.CarlaRewardFunction;
+
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.Color;
+import org.carla.javacpp.api.Location;
+import org.carla.javacpp.api.Rotation;
+import org.carla.javacpp.api.Transform;
+import org.carla.javacpp.api.VehicleControl;
+%%%
 #MD # Notebook 04 — The `getLocation()` anomaly + a hand written pure RL loop
 
 Two things: (1) why `getLocation()` returns (0,0,0) right after the spawn; (2) run the pure RL loop by hand, with the real reward of the project.
 
 This notebook needs the **java-rl-dqn-to-rainbow** project on the classpath: the action space and the reward function come from it.
 %%%
-var client = new org.carla.javacpp.api.Client("localhost", 2000);
-client.setTimeout(java.time.Duration.ofSeconds(60));
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
 var world = client.getWorld();
 // Reload the map: earlier runs may have left orphan actors blocking the spawns
 System.out.println("actors before loadWorld = " + world.getActors().size());
@@ -27,7 +46,7 @@ System.out.println("world mode: synchronous=" + world.getSettings().synchronousM
 final var worldOnShutdown = world;
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
   try {
-    client.setTimeout(java.time.Duration.ofSeconds(5));
+    client.setTimeout(Duration.ofSeconds(5));
     worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
     System.out.println("shutdown: the world is asynchronous again");
   } catch (Throwable gone) {
@@ -61,7 +80,7 @@ world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds
 world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
 var walkerLocation = world.getRandomLocationFromNavigation().orElseThrow();
 var bpw = world.getBlueprintLibrary().find("walker.pedestrian.0001");
-var walk = world.trySpawnWalker(bpw, new org.carla.javacpp.api.Transform(walkerLocation, new org.carla.javacpp.api.Rotation(0.0, 0.0, 0.0)));
+var walk = world.trySpawnWalker(bpw, new Transform(walkerLocation, new Rotation(0.0, 0.0, 0.0)));
 if (walk == null) {
   System.out.println("walker NOT spawned at " + walkerLocation);
 } else {
@@ -69,15 +88,15 @@ if (walk == null) {
   System.out.println("walker getLocation() (no tick) = " + walk.getLocation());
   world.tick();
   System.out.println("walker getLocation() (1 tick)   = " + walk.getLocation());
-  System.out.println("walker getTransform() (1 tick)   = " + walk.getTransform().location());
+  System.out.println("walker getTransform() (1 tick) = " + walk.getTransform().location());
 }
 world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
 %%%
 // The pure RL action space: 13 steerings x 5 accelerations = 65
-var cfg = br.com.guialves.rflr.execs.carla.CarlaEnvConfig.defaults();
+var cfg = CarlaEnvConfig.defaults();
 System.out.println("number of actions = " + cfg.numberOfActions());
 for (int i : new int[] { 0, 1, 12, 13, 32, 64 }) {
-  System.out.println(String.format(java.util.Locale.ROOT, "action %2d -> steer %+.2f | accel %+.2f", i, cfg.steerOf(i), cfg.accelerationOf(i)));
+  System.out.println(String.format(Locale.ROOT, "action %2d -> steer %+.2f | accel %+.2f", i, cfg.steerOf(i), cfg.accelerationOf(i)));
 }
 %%%
 // The pure RL loop, written by hand: no PID, only steering + acceleration
@@ -106,7 +125,7 @@ for (int step = 1; step <= 60; step++) {
   var accel = cfg.accelerationOf(action);
   var throttle = Math.max(accel, 0.0);
   var brake = Math.max(-accel, 0.0);
-  veh.applyControl(new org.carla.javacpp.api.VehicleControl().throttle((float) throttle).steer((float) steer).brake((float) brake));
+  veh.applyControl(new VehicleControl().throttle((float) throttle).steer((float) steer).brake((float) brake));
   world.tick();
 
   // The navigation route ahead of the ego: the waypoints of the road,
@@ -129,8 +148,8 @@ for (int step = 1; step <= 60; step++) {
       // Every waypoint of the list is a handle of its own.
       try (var wp = ahead.get(i)) {
         var p = wp.getTransform().location();
-        debug.drawPoint(new org.carla.javacpp.api.Location(p.x(), p.y(), p.z() + LIFT),
-            0.12f, org.carla.javacpp.api.Color.green(), 2f, false);
+        debug.drawPoint(new Location(p.x(), p.y(), p.z() + LIFT),
+            0.12f, Color.green(), 2f, false);
       }
     }
   }
@@ -139,22 +158,22 @@ for (int step = 1; step <= 60; step++) {
     var wl = wpx.getTransform().location();
     var wyaw = wpx.getTransform().rotation().yaw();
     var vyaw = veh.getTransform().rotation().yaw();
-    var comps = br.com.guialves.rflr.execs.carla.CarlaRewardFunction.compute(v.x(), v.y(), vyaw, wl.x(), wl.y(), wyaw, false, 0.5);
+    var comps = CarlaRewardFunction.compute(v.x(), v.y(), vyaw, wl.x(), wl.y(), wyaw, false, 0.5);
     var r = comps.reward(cfg.lambdaCosYaw(), cfg.lambdaDistance(), cfg.lambdaCollision(), cfg.lambdaProgress());
     totalReward += r;
-    System.out.println(String.format(java.util.Locale.ROOT, "step %2d | action=%d steer=%+.2f accel=%+.2f | pos=(%.1f, %.1f) | dist=%.2f cosYaw=%.3f | reward=%.3f", step, action, steer, accel, v.x(), v.y(), comps.distance(), comps.cosYawDiff(), r));
+    System.out.println(String.format(Locale.ROOT, "step %2d | action=%d steer=%+.2f accel=%+.2f | pos=(%.1f, %.1f) | dist=%.2f cosYaw=%.3f | reward=%.3f", step, action, steer, accel, v.x(), v.y(), comps.distance(), comps.cosYawDiff(), r));
 
     // The telemetry above the car: the speed comes from the velocity of
     // the actor, the reward from the project.
     var velocity = veh.getVelocity();
     var speedKmh = Math.hypot(velocity.x(), velocity.y()) * 3.6;
-    debug.drawString(new org.carla.javacpp.api.Location(v.x(), v.y(), v.z() + 3.0),
-        String.format(java.util.Locale.ROOT, "step %d | reward %+.2f | %.0f km/h", step, r, speedKmh),
-        false, org.carla.javacpp.api.Color.yellow(), 2f, false);
+    debug.drawString(new Location(v.x(), v.y(), v.z() + 3.0),
+        String.format(Locale.ROOT, "step %d | reward %+.2f | %.0f km/h", step, r, speedKmh),
+        false, Color.yellow(), 2f, false);
   }
   wpx.close();
 }
-System.out.println(String.format(java.util.Locale.ROOT, "accumulated reward = %.3f", totalReward));
+System.out.println(String.format(Locale.ROOT, "accumulated reward = %.3f", totalReward));
 // Back to the asynchronous mode: the simulator has to advance on its own
 // again, or the view of the simulator stays frozen.
 world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));

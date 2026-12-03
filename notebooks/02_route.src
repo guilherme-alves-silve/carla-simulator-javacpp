@@ -1,9 +1,21 @@
-#MD # Notebook 02 â€” Topology and A\* route (the Python planner ported to Java)
+// Notebook 02 - topology and A* route (the Python planner ported to Java)
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Locale;
+
+import org.carla.javacpp.agents.navigation.GlobalRoutePlanner;
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.Color;
+import org.carla.javacpp.api.Location;
+%%%
+#MD # Notebook 02 — Topology and A\* route (the Python planner ported to Java)
 
 Goal: show, in the Java kernel, that the map topology and the A\* work against the real CARLA.
 %%%
-var client = new org.carla.javacpp.api.Client("localhost", 2000);
-client.setTimeout(java.time.Duration.ofSeconds(60));
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
 var world = client.getWorld();
 System.out.println("map = " + world.getMapName());
 %%%
@@ -30,19 +42,19 @@ for (int i = 0; i < spawns.size(); i++) {
 }
 var start = spawns.get(bestA).location();
 var goal = spawns.get(bestB).location();
-System.out.println(String.format(java.util.Locale.ROOT, "spawn %d -> spawn %d | straight-line = %.1f m", bestA, bestB, bestDist));
+System.out.println(String.format(Locale.ROOT, "spawn %d -> spawn %d | straight-line = %.1f m", bestA, bestB, bestDist));
 System.out.println("start = " + start);
 System.out.println("goal  = " + goal);
 %%%
 // The A* in pure Java: GlobalRoutePlanner (graph built on top of the topology)
-var planner = new org.carla.javacpp.agents.navigation.GlobalRoutePlanner(world.getMap());
+var planner = new GlobalRoutePlanner(world.getMap());
 long t0 = System.nanoTime();
 var route = planner.traceRoute(start, goal);
 long t1 = System.nanoTime();
-System.out.println(String.format(java.util.Locale.ROOT, "A* -> %d points in %.1f ms", route.size(), (t1 - t0) / 1e6));
+System.out.println(String.format(Locale.ROOT, "A* -> %d points in %.1f ms", route.size(), (t1 - t0) / 1e6));
 %%%
 // The maneuvers of the route (plan classification)
-var maneuvers = new java.util.ArrayList<String>();
+var maneuvers = new ArrayList<String>();
 for (var entry : route) {
   var m = entry.roadOption();
   if (maneuvers.isEmpty() || !maneuvers.get(maneuvers.size() - 1).equals(m.name())) {
@@ -58,7 +70,7 @@ for (int i = 1; i < route.size(); i++) {
   var q = route.get(i).waypoint().getTransform().location();
   length += Math.hypot(p.x() - q.x(), p.y() - q.y());
 }
-System.out.println(String.format(java.util.Locale.ROOT, "length = %.1f m (straight line = %.1f m)", length, bestDist));
+System.out.println(String.format(Locale.ROOT, "length = %.1f m (straight line = %.1f m)", length, bestDist));
 %%%
 // Draw the route in the window of the simulator. The shapes are drawn by
 // the SERVER, so they show up in the view of the spectator and never in
@@ -104,11 +116,11 @@ for (int i = 1; i < route.size(); i++) {
     int steps = (int) Math.ceil(Math.hypot(b.x() - a.x(), b.y() - a.y()) / STEP);
     for (int s = 1; s <= steps; s++) {
         double t = (double) s / steps;
-        debug.drawPoint(new org.carla.javacpp.api.Location(
+        debug.drawPoint(new Location(
                 a.x() + (b.x() - a.x()) * t,
                 a.y() + (b.y() - a.y()) * t,
                 a.z() + (b.z() - a.z()) * t + LIFT),
-                0.12f, org.carla.javacpp.api.Color.green(), 600f, true);
+                0.12f, Color.green(), 600f, true);
         drawn++;
     }
 }
@@ -116,16 +128,16 @@ System.out.println("green points drawn = " + drawn + " (one every " + STEP + " m
 for (int i = 1; i < route.size(); i++) {
   var a = route.get(i - 1).waypoint().getTransform().location();
   var b = route.get(i).waypoint().getTransform().location();
-  debug.drawLine(new org.carla.javacpp.api.Location(a.x(), a.y(), a.z() + LIFT),
-                 new org.carla.javacpp.api.Location(b.x(), b.y(), b.z() + LIFT),
-                 0.2f, org.carla.javacpp.api.Color.yellow(), 600f, true);
+  debug.drawLine(new Location(a.x(), a.y(), a.z() + LIFT),
+                 new Location(b.x(), b.y(), b.z() + LIFT),
+                 0.2f, Color.yellow(), 600f, true);
 }
-debug.drawPoint(start, 0.35f, org.carla.javacpp.api.Color.red(), 600f, true);
-debug.drawPoint(goal, 0.35f, org.carla.javacpp.api.Color.blue(), 600f, true);
-debug.drawString(new org.carla.javacpp.api.Location(start.x(), start.y(), start.z() + 4.0), "START");
-debug.drawString(new org.carla.javacpp.api.Location(goal.x(), goal.y(), goal.z() + 4.0), "GOAL");
-debug.drawString(new org.carla.javacpp.api.Location(start.x(), start.y(), start.z() + 8.0),
-    String.format(java.util.Locale.ROOT, "route: %d points, %.1f m", route.size(), length));
+debug.drawPoint(start, 0.35f, Color.red(), 600f, true);
+debug.drawPoint(goal, 0.35f, Color.blue(), 600f, true);
+debug.drawString(new Location(start.x(), start.y(), start.z() + 4.0), "START");
+debug.drawString(new Location(goal.x(), goal.y(), goal.z() + 4.0), "GOAL");
+debug.drawString(new Location(start.x(), start.y(), start.z() + 8.0),
+    String.format(Locale.ROOT, "route: %d points, %.1f m", route.size(), length));
 System.out.println("the route is drawn in the simulator window, for 10 minutes");
 %%%
 // Cleanup. Closing the helper does not remove the shapes: they live on

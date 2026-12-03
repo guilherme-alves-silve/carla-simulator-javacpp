@@ -1,9 +1,20 @@
+// Notebook 03 - pedestrians (walkers), the other gap of the library
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+import java.time.Duration;
+import java.util.Locale;
+
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.Rotation;
+import org.carla.javacpp.api.Transform;
+import org.carla.javacpp.api.WalkerControl;
+%%%
 #MD # Notebook 03 — Pedestrians (walkers), the other gap of the library
 
 Goal: spawn pedestrians, make them walk and read the control back — all in Java, through the kernel.
 %%%
-var client = new org.carla.javacpp.api.Client("localhost", 2000);
-client.setTimeout(java.time.Duration.ofSeconds(60));
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
 var world = client.getWorld();
 // RECOVERY. A previous run may have left the world in synchronous mode:
 // the shutdown hook below only runs when the kernel exits cleanly, and an
@@ -20,7 +31,7 @@ System.out.println("world mode: synchronous=" + world.getSettings().synchronousM
 final var worldOnShutdown = world;
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
   try {
-    client.setTimeout(java.time.Duration.ofSeconds(5));
+    client.setTimeout(Duration.ofSeconds(5));
     worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
     System.out.println("shutdown: the world is asynchronous again");
   } catch (Throwable gone) {
@@ -40,7 +51,7 @@ System.out.println("navigation location = " + location);
 var bp = world.getBlueprintLibrary().find("walker.pedestrian.0001");
 var spawnLocation = location.orElseThrow();
 var yaw = Math.atan2(0.0, 1.0); // facing the +Y axis of the world
-var spawnTransform = new org.carla.javacpp.api.Transform(spawnLocation, new org.carla.javacpp.api.Rotation(0.0, yaw, 0.0));
+var spawnTransform = new Transform(spawnLocation, new Rotation(0.0, yaw, 0.0));
 var walker = world.trySpawnWalker(bp, spawnTransform);
 System.out.println("walker id=" + walker.getId() + " type=" + walker.getTypeId());
 System.out.println("initial location = " + walker.getLocation());
@@ -48,12 +59,12 @@ System.out.println("initial location = " + walker.getLocation());
 // Make it walk: the direction (1,0,0) is relative to the orientation of the walker.
 //
 // The measurement needs a deterministic simulation, so the world goes into
-// synchronous mode here - and it leaves it at the end of the cell. A world
+// the synchronous mode here - and it leaves it at the end of the cell. A world
 // left in synchronous mode freezes the simulator between the cells: the
 // server only advances the simulation when a client ticks it, so the view
 // of the simulator stops moving.
 world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(0.05));
-walker.applyControl(org.carla.javacpp.api.WalkerControl.forward(1.5f));
+walker.applyControl(WalkerControl.forward(1.5f));
 // The first tick gives the walker a real transform. Before it, the state of
 // the actor is the one of a frame that does not exist yet and reads as the
 // origin (0,0,0) - the anomaly of notebook 04. Without this tick the
@@ -64,7 +75,7 @@ for (int i = 0; i < 40; i++) { world.tick(); }
 var after = walker.getLocation();
 System.out.println("before = " + before);
 System.out.println("after  = " + after);
-System.out.println(String.format(java.util.Locale.ROOT, "walked %.2f m in 40 ticks (2.0 s of simulation)", Math.hypot(after.x() - before.x(), after.y() - before.y())));
+System.out.println(String.format(Locale.ROOT, "walked %.2f m in 40 ticks (2.0 s of simulation)", Math.hypot(after.x() - before.x(), after.y() - before.y())));
 // Back to the asynchronous mode: the simulator has to advance on its own
 // again, or the view of the simulator stays frozen.
 world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
@@ -73,7 +84,7 @@ System.out.println("sync = " + world.getSettings().synchronousMode());
 // The control read back from the server (new getter in the C++ bridge)
 var ctrl = walker.getWalkerControl();
 System.out.println("control = " + ctrl);
-System.out.println(String.format(java.util.Locale.ROOT, "dir=(%.2f, %.2f, %.2f) speed=%.2f jump=%s", ctrl.directionX(), ctrl.directionY(), ctrl.directionZ(), ctrl.speed(), ctrl.jump()));
+System.out.println(String.format(Locale.ROOT, "dir=(%.2f, %.2f, %.2f) speed=%.2f jump=%s", ctrl.directionX(), ctrl.directionY(), ctrl.directionZ(), ctrl.speed(), ctrl.jump()));
 %%%
 // The AI controller: the agent that walks the pedestrian by itself.
 // It has to be created with the walker it drives as its parent, otherwise

@@ -1,3 +1,13 @@
+// Notebook 01 - what the Java kernel sees of CARLA
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+import java.time.Duration;
+
+import org.carla.javacpp.agents.navigation.GlobalRoutePlanner;
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.MapTopology;
+import org.carla.javacpp.api.World;
+%%%
 #MD # Notebook 01 — what the Java kernel sees of CARLA
 
 Goal: confirm, **inside Jupyter (Java kernel)**, that the Java CARLA library is on the classpath and that the server can be reached.
@@ -26,8 +36,8 @@ System.out.println("CarlaNative     -> " + Class.forName("org.carla.javacpp.bind
 System.out.println("resource DLL    -> " + ClassLoader.getSystemResource("org/carla/javacpp/binding/windows-x86_64/jniCarlaNative.dll"));
 %%%
 // Connect to the running CARLA (localhost:2000). The Client constructor is (host, port).
-var client = new org.carla.javacpp.api.Client("localhost", 2000);
-client.setTimeout(java.time.Duration.ofSeconds(60));
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
 var world = client.getWorld();
 // RECOVERY: a previous run may have left the world in synchronous mode -
 // a kernel that was interrupted or killed never runs its shutdown hook. In
@@ -43,11 +53,11 @@ System.out.println("walker blueprints  = " + world.getBlueprintLibrary().filter(
 System.out.println("spawn points       = " + world.getSpawnPoints().size());
 %%%
 // The methods the library adds on top of the upstream C++ client
-System.out.println("Client.loadWorld           -> " + org.carla.javacpp.api.Client.class.getMethod("loadWorld", String.class));
-System.out.println("Map.getTopology             -> " + org.carla.javacpp.api.Map.class.getMethod("getTopology"));
-System.out.println("World.getRandomLocation...  -> " + org.carla.javacpp.api.World.class.getMethod("getRandomLocationFromNavigation"));
-System.out.println("World.getSpectator          -> " + org.carla.javacpp.api.World.class.getMethod("getSpectator"));
-System.out.println("World.spawnWalker           -> " + org.carla.javacpp.api.World.class.getMethod("spawnWalker", org.carla.javacpp.api.Blueprint.class, org.carla.javacpp.api.Transform.class));
+System.out.println("Client.loadWorld           -> " + Client.class.getMethod("loadWorld", String.class));
+System.out.println("MapTopology.getTopology     -> " + MapTopology.class.getMethod("getTopology"));
+System.out.println("World.getRandomLocation...  -> " + World.class.getMethod("getRandomLocationFromNavigation"));
+System.out.println("World.getSpectator          -> " + World.class.getMethod("getSpectator"));
+System.out.println("World.spawnWalker           -> " + World.class.getMethod("spawnWalker", org.carla.javacpp.api.Blueprint.class, org.carla.javacpp.api.Transform.class));
 System.out.println("Walker.applyControl         -> " + org.carla.javacpp.api.Walker.class.getMethod("applyControl", org.carla.javacpp.api.WalkerControl.class));
 %%%
 // loadWorld: the gap covered in this session (it only existed in Python)

@@ -12,6 +12,7 @@ what it got back.
 | [03_pedestrians](03_pedestrians.ipynb) | Walking a pedestrian by hand and letting the AI controller walk it. | no |
 | [04_location_anomaly_and_rl](04_location_anomaly_and_rl.ipynb) | Why `getLocation()` reads `(0,0,0)` right after a spawn, and a pure RL loop written by hand. | yes |
 | [05_rl_environment](05_rl_environment.ipynb) | The `CarlaEnv` of the **java-rl-dqn-to-rainbow** project running inside the notebook, with DJL and the embedded CPython. | yes |
+| [06_sensors](06_sensors.ipynb) | The sensors of CARLA, ported from the official video *An in depth look at CARLA's sensors*: a camera with a callback and its window, the catalog of the cameras, the LIDAR and the collision sensor. | no |
 
 The last two need the **java-rl-dqn-to-rainbow** project on the classpath
 as well: the action space, the reward function and the environment come
@@ -201,7 +202,7 @@ outputs are refreshed with `nbconvert` and not with the generator.
 
 The library on the classpath, the native DLL extracted from the JAR, the
 server reached, and the methods the binding adds on top of the upstream
-C++ client (`Client.loadWorld`, `Map.getTopology`,
+C++ client (`Client.loadWorld`, `MapTopology.getTopology`,
 `World.getRandomLocationFromNavigation`, `World.getSpectator`,
 `World.spawnWalker`, `Walker.applyControl`). It ends by loading another
 map and by putting the world in synchronous mode — and by putting it back
@@ -329,6 +330,59 @@ The `CarlaEnv` of the project running inside the notebook: DJL for the
 observation tensor and the embedded CPython for the action space. It
 needs the RL project and its dependencies.
 
+### 06_sensors
+
+The sensors of CARLA, ported from the official video
+[An in depth look at CARLA's sensors](https://www.youtube.com/watch?v=om8klsBj4rc)
+(CARLA Simulator, 13/06/2022). The chapters of the video are the cells of
+the notebook: the boilerplate code, the offset of the sensor, the callback,
+the camera, the window, the other camera types, the LIDAR and the other
+sensors.
+
+The window of the video is a window of OpenCV (`cv2.imshow`); here it is a
+window of Swing, fed by the listener of the camera:
+
+```java
+camera.listen(image -> {
+    var buffered = image.toBufferedImage();
+    SwingUtilities.invokeLater(() -> label.setIcon(new ImageIcon(buffered)));
+});
+```
+
+The callback also writes the frames to `out/`, next to the notebook, and
+the last one to `out/last.png` — the markdown cell right after the loop
+shows it. The folder is in the `.gitignore`: the recording of a run is a
+few dozen megabytes, and it is data, not documentation.
+
+The catalog of the cameras comes from the server, and the notebook lists
+all of them. What Java cannot do **yet** is read the frames of the cameras
+that are not the RGB one: the native layer looks the blueprint up by name
+(`sensor.camera.rgb`) and the handle of the sensor has no public
+constructor in the generated binding, so Java cannot build one for another
+blueprint. One function in `src/main/cpp/CarlaBridge.cpp` that takes the
+id of the blueprint opens the other five.
+
+The RADAR, the GNSS and the lane invasion sensor are not in the binding at
+all: each one needs its own handle.
+
+## The imports of a notebook
+
+The **first cell of every notebook** holds the imports, and they stay in
+effect for the cells that follow — the kernel keeps the compilation
+context of the notebook, so the cells use the short names
+(`new Client(...)`, not `new org.carla.javacpp.api.Client(...)`).
+
+```java
+import java.time.Duration;
+
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.MapTopology;
+```
+
+Run the cells from the top: a cell that uses a variable of a previous one
+needs that one to have run, and so does a cell that uses an import of the
+first one.
+
 ## The notebooks that need the RL project
 
 Notebooks 04 and 05 use `br.com.guialves.rflr.*`, the classes of the
@@ -343,7 +397,25 @@ powershell -ExecutionPolicy Bypass -File notebooks/install-kernel.ps1 `
 The entries are appended to the classpath of the kernel, separated by
 `;` on Windows and by `:` on Linux. The RL project also needs its own
 dependencies (DJL, the CPython bridge, the JavaCPP natives of CPython)
-on the classpath.
+on the classpath — without them the class of the environment is found
+but does not load (`NoClassDefFoundError: org/slf4j/LoggerFactory`), and
+notebook 05 cannot even compile its imports.
+
+The list of the dependencies is the one of Maven:
+
+```powershell
+mvn -f C:\path\to\java-rl-dqn-to-rainbow\pom.xml `
+    dependency:build-classpath -Dmdep.outputFile=classpath.txt
+```
+
+and the classpath of the kernel is the classes of the project plus that
+file:
+
+```powershell
+$deps = (Get-Content classpath.txt -Raw).Trim()
+powershell -ExecutionPolicy Bypass -File notebooks/install-kernel.ps1 `
+    -ExtraClasspath "C:\path\to\java-rl-dqn-to-rainbow\target\classes;$deps"
+```
 
 ## Troubleshooting
 
