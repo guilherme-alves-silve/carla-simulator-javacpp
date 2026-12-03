@@ -1,7 +1,7 @@
 package org.carla.javacpp.agents.navigation;
 
 import org.carla.javacpp.api.Location;
-import org.carla.javacpp.api.Map;
+import org.carla.javacpp.api.MapTopology;
 import org.carla.javacpp.api.Waypoint;
 
 import java.util.ArrayList;
@@ -12,7 +12,7 @@ import java.util.Objects;
 
 /**
  * Global route planner that finds shorter paths on the road network
- * of a CARLA {@link Map}.
+ * of a CARLA {@link MapTopology}.
  *
  * <p>Java reimplementation of the algorithm described in
  * {@code agents/navigation/global_route_planner.py} from CARLA
@@ -29,7 +29,7 @@ import java.util.Objects;
  *
  * <p><b>Graph.</b> The graph is built once, from the topology of the
  * road network that the server returns in a single call
- * ({@link Map#getTopology()}): each topology segment is a directed
+ * ({@link MapTopology#getTopology()}): each topology segment is a directed
  * edge between two consecutive waypoints. Expanding the graph on
  * demand, waypoint by waypoint, would cost a round trip to the
  * server per node -- unworkable on a real map. The search, on the
@@ -44,9 +44,9 @@ import java.util.Objects;
  * wrapper for the same physical waypoint, and a graph indexed by
  * object identity would never close the loop.</p>
  *
- * <p>The {@link Map} received in the constructor is only
+ * <p>The {@link MapTopology} received in the constructor is only
  * <em>borrowed</em> -- the planner does not call
- * {@link Map#close()} on it; that responsibility stays with whoever
+ * {@link MapTopology#close()} on it; that responsibility stays with whoever
  * created it. Call {@link #close()} to release the planner's internal
  * resources; the call is idempotent.</p>
  */
@@ -141,7 +141,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
      */
     private record Edge(NodeKey to, double cost) {}
 
-    private final Map map;
+    private final MapTopology map;
     private final double samplingResolution;
     private Graph graph;
     private boolean closed;
@@ -160,7 +160,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
      * @throws IllegalArgumentException if {@code samplingResolution}
      *                                  is not strictly positive
      */
-    public GlobalRoutePlanner(Map map, double samplingResolution) {
+    public GlobalRoutePlanner(MapTopology map, double samplingResolution) {
         Objects.requireNonNull(map, "map");
         if (!(samplingResolution > 0.0)) {
             throw new IllegalArgumentException(
@@ -174,7 +174,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
      * Convenience constructor with CARLA's default sampling
      * resolution ({@code 2.0} meters).
      */
-    public GlobalRoutePlanner(Map map) {
+    public GlobalRoutePlanner(MapTopology map) {
         this(map, 2.0);
     }
 
@@ -259,7 +259,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
 
     /**
      * Releases the internal resources of the planner. It does
-     * <b>not</b> close the borrowed {@link Map} -- that responsibility
+     * <b>not</b> close the borrowed {@link MapTopology} -- that responsibility
      * stays with whoever created it. The call is idempotent.
      */
     @Override
@@ -406,7 +406,7 @@ public final class GlobalRoutePlanner implements AutoCloseable {
         /**
          * Builds the graph from the map topology.
          */
-        static Graph build(Map map) {
+        static Graph build(MapTopology map) {
             var topology = map.getTopology();
             var nodes = new LinkedHashMap<NodeKey, Node>();
             var outgoing = new HashMap<NodeKey, List<Edge>>();

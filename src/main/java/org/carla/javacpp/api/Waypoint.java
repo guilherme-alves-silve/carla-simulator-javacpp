@@ -3,7 +3,7 @@ package org.carla.javacpp.api;
 import org.carla.javacpp.binding.CarlaNative;
 
 /**
- * A point on the road network of a {@link Map}.
+ * A point on the road network of a {@link MapTopology}.
  *
  * <p>A {@code Waypoint} is bound to a single lane, road and section,
  * and exposes operations to walk the road graph forward and

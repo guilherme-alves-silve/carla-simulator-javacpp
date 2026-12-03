@@ -9,7 +9,7 @@ import org.carla.javacpp.binding.CarlaNative;
  *
  * <p>The list is backed by a native handle obtained from a single
  * RPC call (for example, {@link Waypoint#next(double)} or
- * {@link Map#generateWaypoints(double)}). The {@link Waypoint}
+ * {@link MapTopology#generateWaypoints(double)}). The {@link Waypoint}
  * objects returned by {@link #get(int)} are independent wrappers;
  * closing the list does not invalidate them.</p>
  *

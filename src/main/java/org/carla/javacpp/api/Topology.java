@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The topology of the road network of a {@link Map}.
+ * The topology of the road network of a {@link MapTopology}.
  *
  * <p>The topology is the list of consecutive waypoint pairs of every
  * road segment of the map: each pair holds the waypoint that comes
@@ -16,7 +16,7 @@ import java.util.List;
  * <p>The class is {@link AutoCloseable}: closing it releases the
  * waypoints it created.</p>
  *
- * @see Map#getTopology()
+ * @see MapTopology#getTopology()
  */
 public final class Topology implements AutoCloseable {
 

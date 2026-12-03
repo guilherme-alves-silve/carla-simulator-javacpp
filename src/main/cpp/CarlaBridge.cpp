@@ -47,6 +47,10 @@
 #include <carla/sensor/data/Color.h>
 #include <carla/sensor/data/Image.h>
 #include <carla/sensor/data/LidarMeasurement.h>
+#include <carla/sensor/data/DVSEventArray.h>
+#include <carla/sensor/data/GnssMeasurement.h>
+#include <carla/sensor/data/LaneInvasionEvent.h>
+#include <carla/sensor/data/RadarMeasurement.h>
 
 #include <algorithm>
 #include <boost/shared_ptr.hpp>
@@ -407,7 +411,16 @@ CameraSensorHandle *WorldHandle::SpawnRgbCamera(const ActorHandle &parent,
                                                 int width,
                                                 int height,
                                                 double fov) const {
-  auto camera_blueprint = GetFirstBlueprint(*world_, "sensor.camera.rgb");
+  return SpawnCamera(parent, transform, "sensor.camera.rgb", width, height, fov);
+}
+
+CameraSensorHandle *WorldHandle::SpawnCamera(const ActorHandle &parent,
+                                              const TransformValue &transform,
+                                              const std::string &blueprint_id,
+                                              int width,
+                                              int height,
+                                              double fov) const {
+  auto camera_blueprint = GetFirstBlueprint(*world_, blueprint_id);
   camera_blueprint.SetAttribute("image_size_x", std::to_string(width));
   camera_blueprint.SetAttribute("image_size_y", std::to_string(height));
   camera_blueprint.SetAttribute("fov", std::to_string(fov));
@@ -459,6 +472,100 @@ LidarSensorHandle *WorldHandle::SpawnLidar(const ActorHandle &parent,
     throw std::runtime_error("CARLA returned an empty lidar sensor handle");
   }
   return new LidarSensorHandle(actor);
+}
+
+OpticalFlowSensorHandle *WorldHandle::SpawnOpticalFlowCamera(const ActorHandle &parent,
+                                                             const TransformValue &transform,
+                                                             int width,
+                                                             int height,
+                                                             double fov) const {
+  auto blueprint = GetFirstBlueprint(*world_, "sensor.camera.optical_flow");
+  blueprint.SetAttribute("image_size_x", std::to_string(width));
+  blueprint.SetAttribute("image_size_y", std::to_string(height));
+  blueprint.SetAttribute("fov", std::to_string(fov));
+
+  auto actor = world_->SpawnActor(
+      blueprint,
+      ToCarlaTransform(transform),
+      parent.Get().get());
+  if (!actor) {
+    throw std::runtime_error("CARLA returned an empty optical flow sensor handle");
+  }
+  return new OpticalFlowSensorHandle(actor);
+}
+
+DvsSensorHandle *WorldHandle::SpawnDvsCamera(const ActorHandle &parent,
+                                              const TransformValue &transform,
+                                              int width,
+                                              int height,
+                                              double fov,
+                                              float positive_threshold,
+                                              float negative_threshold) const {
+  auto blueprint = GetFirstBlueprint(*world_, "sensor.camera.dvs");
+  blueprint.SetAttribute("image_size_x", std::to_string(width));
+  blueprint.SetAttribute("image_size_y", std::to_string(height));
+  blueprint.SetAttribute("fov", std::to_string(fov));
+  blueprint.SetAttribute("positive_threshold", std::to_string(positive_threshold));
+  blueprint.SetAttribute("negative_threshold", std::to_string(negative_threshold));
+
+  auto actor = world_->SpawnActor(
+      blueprint,
+      ToCarlaTransform(transform),
+      parent.Get().get());
+  if (!actor) {
+    throw std::runtime_error("CARLA returned an empty DVS sensor handle");
+  }
+  return new DvsSensorHandle(actor);
+}
+
+RadarSensorHandle *WorldHandle::SpawnRadar(const ActorHandle &parent,
+                                            const TransformValue &transform,
+                                            double horizontal_fov,
+                                            double vertical_fov,
+                                            double range,
+                                            int points_per_second) const {
+  auto blueprint = GetFirstBlueprint(*world_, "sensor.other.radar");
+  blueprint.SetAttribute("horizontal_fov", std::to_string(horizontal_fov));
+  blueprint.SetAttribute("vertical_fov", std::to_string(vertical_fov));
+  blueprint.SetAttribute("range", std::to_string(range));
+  blueprint.SetAttribute("points_per_second", std::to_string(points_per_second));
+
+  auto actor = world_->SpawnActor(
+      blueprint,
+      ToCarlaTransform(transform),
+      parent.Get().get());
+  if (!actor) {
+    throw std::runtime_error("CARLA returned an empty radar sensor handle");
+  }
+  return new RadarSensorHandle(actor);
+}
+
+GnssSensorHandle *WorldHandle::SpawnGnss(const ActorHandle &parent,
+                                         const TransformValue &transform) const {
+  auto blueprint = GetFirstBlueprint(*world_, "sensor.other.gnss");
+
+  auto actor = world_->SpawnActor(
+      blueprint,
+      ToCarlaTransform(transform),
+      parent.Get().get());
+  if (!actor) {
+    throw std::runtime_error("CARLA returned an empty GNSS sensor handle");
+  }
+  return new GnssSensorHandle(actor);
+}
+
+LaneInvasionSensorHandle *WorldHandle::SpawnLaneInvasionSensor(const ActorHandle &parent,
+                                                               const TransformValue &transform) const {
+  auto blueprint = GetFirstBlueprint(*world_, "sensor.other.lane_invasion");
+
+  auto actor = world_->SpawnActor(
+      blueprint,
+      ToCarlaTransform(transform),
+      parent.Get().get());
+  if (!actor) {
+    throw std::runtime_error("CARLA returned an empty lane invasion sensor handle");
+  }
+  return new LaneInvasionSensorHandle(actor);
 }
 
 DebugHelperHandle::DebugHelperHandle(carla::client::DebugHelper helper)
@@ -1048,6 +1155,10 @@ bool CameraSensorHandle::Destroy() const {
   return actor_->Destroy();
 }
 
+std::string CameraSensorHandle::GetBlueprintId() const {
+  return actor_->GetTypeId();
+}
+
 CollisionEventHandle::CollisionEventHandle(size_t frame,
                                            double timestamp,
                                            uint32_t actor_id,
@@ -1282,6 +1393,550 @@ bool LidarSensorHandle::Destroy() const {
   return actor_->Destroy();
 }
 
+OpticalFlowImageHandle::OpticalFlowImageHandle(size_t frame,
+                                               double timestamp,
+                                               uint32_t width,
+                                               uint32_t height,
+                                               std::vector<float> flow)
+    : frame_(frame),
+      timestamp_(timestamp),
+      width_(width),
+      height_(height),
+      flow_(std::move(flow)) {}
+
+OpticalFlowImageHandle::~OpticalFlowImageHandle() = default;
+
+size_t OpticalFlowImageHandle::GetFrame() const {
+  return frame_;
+}
+
+double OpticalFlowImageHandle::GetTimestamp() const {
+  return timestamp_;
+}
+
+uint32_t OpticalFlowImageHandle::GetWidth() const {
+  return width_;
+}
+
+uint32_t OpticalFlowImageHandle::GetHeight() const {
+  return height_;
+}
+
+size_t OpticalFlowImageHandle::PixelCount() const {
+  return static_cast<size_t>(width_) * static_cast<size_t>(height_);
+}
+
+size_t OpticalFlowImageHandle::Size() const {
+  return flow_.size();
+}
+
+const float *OpticalFlowImageHandle::Data() const {
+  return flow_.data();
+}
+
+OpticalFlowSensorHandle::OpticalFlowSensorHandle(carla::SharedPtr<carla::client::Actor> actor)
+    : actor_(std::move(actor)),
+      sensor_(boost::dynamic_pointer_cast<carla::client::Sensor>(actor_)) {
+  if (!sensor_) {
+    throw std::runtime_error("spawned actor is not a CARLA sensor");
+  }
+
+  sensor_->Listen([this](carla::SharedPtr<carla::sensor::SensorData> data) {
+    auto flow = boost::dynamic_pointer_cast<carla::sensor::data::OpticalFlowImage>(data);
+    if (!flow) {
+      return;
+    }
+
+    FrameData frame;
+    frame.frame = flow->GetFrame();
+    frame.timestamp = flow->GetTimestamp();
+    frame.width = flow->GetWidth();
+    frame.height = flow->GetHeight();
+    // The optical flow pixel holds the two components of the vector:
+    // they go to the buffer as (x, y), one pixel after the other.
+    frame.flow.resize(flow->size() * 2u);
+    const auto *pixels = flow->data();
+    for (size_t i = 0u; i < flow->size(); ++i) {
+      frame.flow[2u * i] = pixels[i].x;
+      frame.flow[2u * i + 1u] = pixels[i].y;
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_frame_ = std::move(frame);
+      has_frame_ = true;
+    }
+    condition_.notify_one();
+  });
+}
+
+OpticalFlowSensorHandle::~OpticalFlowSensorHandle() {
+  if (sensor_ && sensor_->IsListening()) {
+    sensor_->Stop();
+  }
+}
+
+OpticalFlowImageHandle *OpticalFlowSensorHandle::PollImage(long long timeout_millis) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  const bool ready = condition_.wait_for(
+      lock,
+      std::chrono::milliseconds(timeout_millis),
+      [this] { return has_frame_; });
+  if (!ready) {
+    return nullptr;
+  }
+
+  has_frame_ = false;
+  FrameData frame = latest_frame_;
+  return new OpticalFlowImageHandle(
+      frame.frame,
+      frame.timestamp,
+      frame.width,
+      frame.height,
+      std::move(frame.flow));
+}
+
+uint32_t OpticalFlowSensorHandle::GetId() const {
+  return actor_->GetId();
+}
+
+bool OpticalFlowSensorHandle::Destroy() const {
+  return actor_->Destroy();
+}
+
+DvsEventArrayHandle::DvsEventArrayHandle(size_t frame,
+                                         double timestamp,
+                                         uint32_t width,
+                                         uint32_t height,
+                                         std::vector<double> events)
+    : frame_(frame),
+      timestamp_(timestamp),
+      width_(width),
+      height_(height),
+      events_(std::move(events)) {}
+
+DvsEventArrayHandle::~DvsEventArrayHandle() = default;
+
+size_t DvsEventArrayHandle::GetFrame() const {
+  return frame_;
+}
+
+double DvsEventArrayHandle::GetTimestamp() const {
+  return timestamp_;
+}
+
+uint32_t DvsEventArrayHandle::GetWidth() const {
+  return width_;
+}
+
+uint32_t DvsEventArrayHandle::GetHeight() const {
+  return height_;
+}
+
+size_t DvsEventArrayHandle::EventCount() const {
+  return events_.size() / 4u;
+}
+
+size_t DvsEventArrayHandle::Size() const {
+  return events_.size();
+}
+
+const double *DvsEventArrayHandle::Data() const {
+  return events_.data();
+}
+
+DvsSensorHandle::DvsSensorHandle(carla::SharedPtr<carla::client::Actor> actor)
+    : actor_(std::move(actor)),
+      sensor_(boost::dynamic_pointer_cast<carla::client::Sensor>(actor_)) {
+  if (!sensor_) {
+    throw std::runtime_error("spawned actor is not a CARLA sensor");
+  }
+
+  sensor_->Listen([this](carla::SharedPtr<carla::sensor::SensorData> data) {
+    auto batch = boost::dynamic_pointer_cast<carla::sensor::data::DVSEventArray>(data);
+    if (!batch) {
+      return;
+    }
+
+    EventData events;
+    events.frame = batch->GetFrame();
+    events.timestamp = batch->GetTimestamp();
+    events.width = batch->GetWidth();
+    events.height = batch->GetHeight();
+    // The event of the server is 13 bytes long and packed, with a
+    // 64 bit timestamp. It crosses the boundary as four doubles:
+    // x, y, the timestamp in nanoseconds and the polarity.
+    events.events.reserve(batch->size() * 4u);
+    for (const auto &event : *batch) {
+      events.events.push_back(static_cast<double>(event.x));
+      events.events.push_back(static_cast<double>(event.y));
+      events.events.push_back(static_cast<double>(event.t));
+      events.events.push_back(event.pol ? 1.0 : -1.0);
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_events_ = std::move(events);
+      has_events_ = true;
+    }
+    condition_.notify_one();
+  });
+}
+
+DvsSensorHandle::~DvsSensorHandle() {
+  if (sensor_ && sensor_->IsListening()) {
+    sensor_->Stop();
+  }
+}
+
+DvsEventArrayHandle *DvsSensorHandle::PollEvents(long long timeout_millis) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  const bool ready = condition_.wait_for(
+      lock,
+      std::chrono::milliseconds(timeout_millis),
+      [this] { return has_events_; });
+  if (!ready) {
+    return nullptr;
+  }
+
+  has_events_ = false;
+  EventData events = latest_events_;
+  return new DvsEventArrayHandle(
+      events.frame,
+      events.timestamp,
+      events.width,
+      events.height,
+      std::move(events.events));
+}
+
+uint32_t DvsSensorHandle::GetId() const {
+  return actor_->GetId();
+}
+
+bool DvsSensorHandle::Destroy() const {
+  return actor_->Destroy();
+}
+
+RadarMeasurementHandle::RadarMeasurementHandle(size_t frame,
+                                               double timestamp,
+                                               std::vector<float> detections)
+    : frame_(frame),
+      timestamp_(timestamp),
+      detections_(std::move(detections)) {}
+
+RadarMeasurementHandle::~RadarMeasurementHandle() = default;
+
+size_t RadarMeasurementHandle::GetFrame() const {
+  return frame_;
+}
+
+double RadarMeasurementHandle::GetTimestamp() const {
+  return timestamp_;
+}
+
+size_t RadarMeasurementHandle::DetectionCount() const {
+  return detections_.size() / 4u;
+}
+
+size_t RadarMeasurementHandle::Size() const {
+  return detections_.size();
+}
+
+const float *RadarMeasurementHandle::Data() const {
+  return detections_.data();
+}
+
+RadarSensorHandle::RadarSensorHandle(carla::SharedPtr<carla::client::Actor> actor)
+    : actor_(std::move(actor)),
+      sensor_(boost::dynamic_pointer_cast<carla::client::Sensor>(actor_)) {
+  if (!sensor_) {
+    throw std::runtime_error("spawned actor is not a CARLA sensor");
+  }
+
+  sensor_->Listen([this](carla::SharedPtr<carla::sensor::SensorData> data) {
+    auto measurement = boost::dynamic_pointer_cast<carla::sensor::data::RadarMeasurement>(data);
+    if (!measurement) {
+      return;
+    }
+
+    MeasurementData result;
+    result.frame = measurement->GetFrame();
+    result.timestamp = measurement->GetTimestamp();
+    // The detection of the server is four floats: the radial
+    // velocity, the azimuth, the altitude and the depth.
+    result.detections.reserve(measurement->size() * 4u);
+    for (const auto &detection : *measurement) {
+      result.detections.push_back(detection.velocity);
+      result.detections.push_back(detection.azimuth);
+      result.detections.push_back(detection.altitude);
+      result.detections.push_back(detection.depth);
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_measurement_ = std::move(result);
+      has_measurement_ = true;
+    }
+    condition_.notify_one();
+  });
+}
+
+RadarSensorHandle::~RadarSensorHandle() {
+  if (sensor_ && sensor_->IsListening()) {
+    sensor_->Stop();
+  }
+}
+
+RadarMeasurementHandle *RadarSensorHandle::PollMeasurement(long long timeout_millis) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  const bool ready = condition_.wait_for(
+      lock,
+      std::chrono::milliseconds(timeout_millis),
+      [this] { return has_measurement_; });
+  if (!ready) {
+    return nullptr;
+  }
+
+  has_measurement_ = false;
+  MeasurementData measurement = latest_measurement_;
+  return new RadarMeasurementHandle(
+      measurement.frame,
+      measurement.timestamp,
+      std::move(measurement.detections));
+}
+
+uint32_t RadarSensorHandle::GetId() const {
+  return actor_->GetId();
+}
+
+bool RadarSensorHandle::Destroy() const {
+  return actor_->Destroy();
+}
+
+GnssMeasurementHandle::GnssMeasurementHandle(size_t frame,
+                                             double timestamp,
+                                             double latitude,
+                                             double longitude,
+                                             double altitude)
+    : frame_(frame),
+      timestamp_(timestamp),
+      latitude_(latitude),
+      longitude_(longitude),
+      altitude_(altitude) {}
+
+GnssMeasurementHandle::~GnssMeasurementHandle() = default;
+
+size_t GnssMeasurementHandle::GetFrame() const {
+  return frame_;
+}
+
+double GnssMeasurementHandle::GetTimestamp() const {
+  return timestamp_;
+}
+
+double GnssMeasurementHandle::GetLatitude() const {
+  return latitude_;
+}
+
+double GnssMeasurementHandle::GetLongitude() const {
+  return longitude_;
+}
+
+double GnssMeasurementHandle::GetAltitude() const {
+  return altitude_;
+}
+
+GnssSensorHandle::GnssSensorHandle(carla::SharedPtr<carla::client::Actor> actor)
+    : actor_(std::move(actor)),
+      sensor_(boost::dynamic_pointer_cast<carla::client::Sensor>(actor_)) {
+  if (!sensor_) {
+    throw std::runtime_error("spawned actor is not a CARLA sensor");
+  }
+
+  sensor_->Listen([this](carla::SharedPtr<carla::sensor::SensorData> data) {
+    auto gnss = boost::dynamic_pointer_cast<carla::sensor::data::GnssMeasurement>(data);
+    if (!gnss) {
+      return;
+    }
+
+    MeasurementData measurement;
+    measurement.frame = gnss->GetFrame();
+    measurement.timestamp = gnss->GetTimestamp();
+    measurement.latitude = gnss->GetLatitude();
+    measurement.longitude = gnss->GetLongitude();
+    measurement.altitude = gnss->GetAltitude();
+
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_measurement_ = measurement;
+      has_measurement_ = true;
+    }
+    condition_.notify_one();
+  });
+}
+
+GnssSensorHandle::~GnssSensorHandle() {
+  if (sensor_ && sensor_->IsListening()) {
+    sensor_->Stop();
+  }
+}
+
+GnssMeasurementHandle *GnssSensorHandle::PollMeasurement(long long timeout_millis) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  const bool ready = condition_.wait_for(
+      lock,
+      std::chrono::milliseconds(timeout_millis),
+      [this] { return has_measurement_; });
+  if (!ready) {
+    return nullptr;
+  }
+
+  has_measurement_ = false;
+  MeasurementData measurement = latest_measurement_;
+  return new GnssMeasurementHandle(
+      measurement.frame,
+      measurement.timestamp,
+      measurement.latitude,
+      measurement.longitude,
+      measurement.altitude);
+}
+
+uint32_t GnssSensorHandle::GetId() const {
+  return actor_->GetId();
+}
+
+bool GnssSensorHandle::Destroy() const {
+  return actor_->Destroy();
+}
+
+LaneInvasionEventHandle::LaneInvasionEventHandle(size_t frame,
+                                                 double timestamp,
+                                                 uint32_t actor_id,
+                                                 std::vector<double> markings)
+    : frame_(frame),
+      timestamp_(timestamp),
+      actor_id_(actor_id),
+      markings_(std::move(markings)) {}
+
+LaneInvasionEventHandle::~LaneInvasionEventHandle() = default;
+
+size_t LaneInvasionEventHandle::GetFrame() const {
+  return frame_;
+}
+
+double LaneInvasionEventHandle::GetTimestamp() const {
+  return timestamp_;
+}
+
+uint32_t LaneInvasionEventHandle::GetActorId() const {
+  return actor_id_;
+}
+
+size_t LaneInvasionEventHandle::MarkingCount() const {
+  return markings_.size() / 4u;
+}
+
+size_t LaneInvasionEventHandle::Size() const {
+  return markings_.size();
+}
+
+const double *LaneInvasionEventHandle::Data() const {
+  return markings_.data();
+}
+
+uint64_t LaneInvasionSensorHandle::GetCallbackCount() const {
+  return callback_count_.load();
+}
+
+uint64_t LaneInvasionSensorHandle::GetCrossedMarkingCount() const {
+  return crossed_markings_.load();
+}
+
+LaneInvasionSensorHandle::LaneInvasionSensorHandle(carla::SharedPtr<carla::client::Actor> actor)
+    : actor_(std::move(actor)),
+      sensor_(boost::dynamic_pointer_cast<carla::client::Sensor>(actor_)) {
+  if (!sensor_) {
+    throw std::runtime_error("spawned actor is not a CARLA sensor");
+  }
+
+  sensor_->Listen([this](carla::SharedPtr<carla::sensor::SensorData> data) {
+    auto event = boost::dynamic_pointer_cast<carla::sensor::data::LaneInvasionEvent>(data);
+    if (!event) {
+      return;
+    }
+    // The counter says whether the callback of the client fires at
+    // all: the lane invasion sensor is computed by the client, and a
+    // sensor that never calls back is a sensor that does not work.
+    callback_count_.fetch_add(1u);
+
+    EventData result;
+    result.frame = event->GetFrame();
+    result.timestamp = event->GetTimestamp();
+    // The parent of the event may already be dead when the event
+    // arrives: the client throws in that case, and the id of the
+    // actor is simply unknown.
+    result.actor_id = 0u;
+    try {
+      auto parent = event->GetActor();
+      if (parent) {
+        result.actor_id = parent->GetId();
+      }
+    } catch (const std::exception &) {
+      result.actor_id = 0u;
+    }
+    // The marking goes to the buffer as four doubles: the type, the
+    // color, the bit field of the lane change and the width.
+    result.markings.reserve(event->GetCrossedLaneMarkings().size() * 4u);
+    for (const auto &marking : event->GetCrossedLaneMarkings()) {
+      result.markings.push_back(static_cast<double>(static_cast<int>(marking.type)));
+      result.markings.push_back(static_cast<double>(static_cast<int>(marking.color)));
+      result.markings.push_back(static_cast<double>(static_cast<int>(marking.lane_change)));
+      result.markings.push_back(marking.width);
+    }
+
+    crossed_markings_.fetch_add(result.markings.size() / 4u);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_event_ = std::move(result);
+      has_event_ = true;
+    }
+    condition_.notify_one();
+  });
+}
+
+LaneInvasionSensorHandle::~LaneInvasionSensorHandle() {
+  if (sensor_ && sensor_->IsListening()) {
+    sensor_->Stop();
+  }
+}
+
+LaneInvasionEventHandle *LaneInvasionSensorHandle::PollEvent(long long timeout_millis) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  const bool ready = condition_.wait_for(
+      lock,
+      std::chrono::milliseconds(timeout_millis),
+      [this] { return has_event_; });
+  if (!ready) {
+    return nullptr;
+  }
+
+  has_event_ = false;
+  EventData event = latest_event_;
+  return new LaneInvasionEventHandle(
+      event.frame,
+      event.timestamp,
+      event.actor_id,
+      std::move(event.markings));
+}
+
+uint32_t LaneInvasionSensorHandle::GetId() const {
+  return actor_->GetId();
+}
+
+bool LaneInvasionSensorHandle::Destroy() const {
+  return actor_->Destroy();
+}
+
 ActorListHandle::ActorListHandle(std::vector<carla::SharedPtr<carla::client::Actor>> actors)
     : actors_(std::move(actors)) {}
 
@@ -1375,6 +2030,46 @@ void DeleteLidarSensorHandle(LidarSensorHandle *handle) {
 }
 
 void DeleteLidarMeasurementHandle(LidarMeasurementHandle *handle) {
+  delete handle;
+}
+
+void DeleteOpticalFlowSensorHandle(OpticalFlowSensorHandle *handle) {
+  delete handle;
+}
+
+void DeleteOpticalFlowImageHandle(OpticalFlowImageHandle *handle) {
+  delete handle;
+}
+
+void DeleteDvsSensorHandle(DvsSensorHandle *handle) {
+  delete handle;
+}
+
+void DeleteDvsEventArrayHandle(DvsEventArrayHandle *handle) {
+  delete handle;
+}
+
+void DeleteRadarSensorHandle(RadarSensorHandle *handle) {
+  delete handle;
+}
+
+void DeleteRadarMeasurementHandle(RadarMeasurementHandle *handle) {
+  delete handle;
+}
+
+void DeleteGnssSensorHandle(GnssSensorHandle *handle) {
+  delete handle;
+}
+
+void DeleteGnssMeasurementHandle(GnssMeasurementHandle *handle) {
+  delete handle;
+}
+
+void DeleteLaneInvasionSensorHandle(LaneInvasionSensorHandle *handle) {
+  delete handle;
+}
+
+void DeleteLaneInvasionEventHandle(LaneInvasionEventHandle *handle) {
   delete handle;
 }
 

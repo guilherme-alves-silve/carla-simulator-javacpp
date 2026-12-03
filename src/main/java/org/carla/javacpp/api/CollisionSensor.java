@@ -24,6 +24,7 @@ public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSen
     private volatile boolean destroyed;
     private volatile boolean listening;
     private Thread listenerThread;
+    private static final long LISTENER_JOIN_TIMEOUT_MILLIS = 2_000L;
 
     CollisionSensor(CarlaNative.CollisionSensorHandle handle) {
         super(handle);
@@ -109,12 +110,43 @@ public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSen
      *
      * <p>This method is idempotent: calling it when no listener is
      * running is a no-op.</p>
+     *
+     * <p>The method waits for the thread to leave the native poll before
+     * it returns. The thread is blocked inside the native poll, and an
+     * interrupt does not wake a thread that waits in native code: the
+     * native wait has a timeout, so the thread leaves the poll on its
+     * own, but only after the wait. The join is what makes it safe to
+     * free the native handle right after — a thread still polling a
+     * freed handle is a use after free, and it takes the whole JVM
+     * down.</p>
      */
-    public synchronized void stop() {
-        listening = false;
-        if (listenerThread != null) {
-            listenerThread.interrupt();
+    public void stop() {
+        Thread thread;
+        synchronized (this) {
+            listening = false;
+            thread = listenerThread;
             listenerThread = null;
+        }
+        if (thread != null) {
+            thread.interrupt();
+            joinListener(thread);
+        }
+    }
+
+    /**
+     * Waits for the listener thread to leave the native poll.
+     *
+     * @param thread the listener thread to wait for.
+     */
+    private void joinListener(Thread thread) {
+        if (thread == Thread.currentThread()) {
+            // the callback closed its own sensor: it cannot wait for itself
+            return;
+        }
+        try {
+            thread.join(LISTENER_JOIN_TIMEOUT_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

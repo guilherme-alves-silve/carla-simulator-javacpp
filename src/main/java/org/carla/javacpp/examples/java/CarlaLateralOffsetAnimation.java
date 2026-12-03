@@ -4,7 +4,7 @@ import org.carla.javacpp.api.Blueprint;
 import org.carla.javacpp.api.Camera;
 import org.carla.javacpp.api.Client;
 import org.carla.javacpp.api.Location;
-import org.carla.javacpp.api.Map;
+import org.carla.javacpp.api.MapTopology;
 import org.carla.javacpp.api.Rotation;
 import org.carla.javacpp.api.Transform;
 import org.carla.javacpp.api.Vehicle;
@@ -254,7 +254,7 @@ public final class CarlaLateralOffsetAnimation {
     private static final class JunctionIndex {
         private final java.util.Map<String, List<Node>> lanes = new java.util.HashMap<>();
 
-        JunctionIndex(Map map) {
+        JunctionIndex(MapTopology map) {
             try (WaypointList all = map.generateWaypoints(2.0)) {
                 for (Waypoint waypoint : all) {
                     if (!waypoint.isJunction()) {
@@ -278,7 +278,7 @@ public final class CarlaLateralOffsetAnimation {
      * Builds the polyline the vehicle must follow: the straight approach, the
      * right branch of the junction ahead and the road after the turn.
      */
-    private static Plan buildRightTurnRoute(Map map, JunctionIndex index, Location start,
+    private static Plan buildRightTurnRoute(MapTopology map, JunctionIndex index, Location start,
                                             boolean rightTurn) {
         List<Node> route = new ArrayList<>();
         int branchRoadId = -1;

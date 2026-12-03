@@ -9,7 +9,7 @@ import org.carla.javacpp.api.Camera;
 import org.carla.javacpp.api.CameraImage;
 import org.carla.javacpp.api.Client;
 import org.carla.javacpp.api.Location;
-import org.carla.javacpp.api.Map;
+import org.carla.javacpp.api.MapTopology;
 import org.carla.javacpp.api.Rotation;
 import org.carla.javacpp.api.Topology;
 import org.carla.javacpp.api.Transform;
@@ -48,7 +48,7 @@ import java.util.Locale;
  * map, built from the data the binding returns:</p>
  *
  * <ul>
- *   <li>{@code Map.getTopology()} returns the whole road network as
+ *   <li>{@code MapTopology.getTopology()} returns the whole road network as
  *       consecutive waypoint pairs -- it is drawn as the graph the planner
  *       searches on;</li>
  *   <li>{@code GlobalRoutePlanner.traceRoute(origin, destination)} returns
@@ -231,7 +231,7 @@ public final class CarlaRoutePlanningAnimation {
                 String mapName = world.getMapName();
                 System.out.println("map: " + mapName);
 
-                try (Map map = world.getMap()) {
+                try (MapTopology map = world.getMap()) {
                     // -- 1. the topology of the road network ----------------
                     long topologyStart = System.nanoTime();
                     Topology topology = map.getTopology();
@@ -317,7 +317,7 @@ public final class CarlaRoutePlanningAnimation {
     }
 
     /** A sample of the road network, used to pick the ends of the route. */
-    private static double[][] anchors(Map map) {
+    private static double[][] anchors(MapTopology map) {
         List<double[]> anchors = new ArrayList<>();
         try (WaypointList waypoints = map.generateWaypoints(SAMPLE_STEP)) {
             for (int i = 0; i < waypoints.size(); i++) {
@@ -367,7 +367,7 @@ public final class CarlaRoutePlanningAnimation {
      * projects the origin onto the road network and starts from the closest
      * node of the topology, which can be a few meters behind the origin.</p>
      */
-    private static Route sample(Map map, List<RouteEntry> entries, Location origin) {
+    private static Route sample(MapTopology map, List<RouteEntry> entries, Location origin) {
         List<Point> points = new ArrayList<>();
 
         Waypoint previous = null;
@@ -844,7 +844,7 @@ public final class CarlaRoutePlanningAnimation {
 
             graphics.setColor(HUD_ACCENT);
             graphics.setFont(font(12, Font.BOLD));
-            graphics.drawString("Map.getTopology()", x, y);
+            graphics.drawString("MapTopology.getTopology()", x, y);
             y += 16;
             graphics.setColor(HUD_TEXT);
             graphics.setFont(font(11, Font.PLAIN));

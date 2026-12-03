@@ -21,7 +21,7 @@
  *     <li>{@link org.carla.javacpp.api.World} — interact with the
  *         simulation, spawn actors, drive the simulation
  *         forward;</li>
- *     <li>{@link org.carla.javacpp.api.Map} and
+ *     <li>{@link org.carla.javacpp.api.MapTopology} and
  *         {@link org.carla.javacpp.api.Waypoint} — read the road
  *         network.</li>
  * </ul>

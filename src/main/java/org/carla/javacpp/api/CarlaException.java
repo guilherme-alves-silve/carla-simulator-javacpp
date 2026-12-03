@@ -13,7 +13,7 @@ package org.carla.javacpp.api;
  *     <li>a native call returns a {@code null} or empty pointer
  *         where a non-null value is required (for example,
  *         {@link BlueprintLibrary#find(String)} when the id does
- *         not exist, or {@link Map#getWaypoint(Location, boolean)}
+ *         not exist, or {@link MapTopology#getWaypoint(Location, boolean)}
  *         when the projection fails);</li>
  *     <li>an attempt to use a wrapper that has already been
  *         closed.</li>

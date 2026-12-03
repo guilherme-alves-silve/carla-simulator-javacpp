@@ -14,12 +14,18 @@ import org.carla.javacpp.binding.CarlaNative;
  * native map handle. A map is obtained from {@link World#getMap()}
  * and is independent of the world that produced it.</p>
  *
+ * <p>The name is {@code MapTopology} and not {@code Map}: the C++
+ * class it wraps is called {@code Map}, but {@code Map} is also the
+ * name of {@link java.util.Map}, the interface of every Java map.
+ * A file that imports both of them - a route planner, for instance -
+ * would have to qualify one of them on every single use.</p>
+ *
  * @see World#getMap()
  * @see Waypoint
  */
-public final class Map extends NativeHandle<CarlaNative.MapHandle> {
+public final class MapTopology extends NativeHandle<CarlaNative.MapHandle> {
 
-    Map(CarlaNative.MapHandle handle) {
+    MapTopology(CarlaNative.MapHandle handle) {
         super(handle);
     }
 

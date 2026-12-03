@@ -21,7 +21,7 @@ import org.carla.javacpp.binding.CarlaNative;
  * multiple threads as long as each thread uses its own reference.</p>
  *
  * @see Client
- * @see Map
+ * @see MapTopology
  * @see Actor
  */
 public final class World extends NativeHandle<CarlaNative.WorldHandle> {
@@ -42,17 +42,17 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
     }
 
     /**
-     * Returns the {@link Map} associated with this world.
+     * Returns the {@link MapTopology} associated with this world.
      *
      * <p>The map is independent of the world: the returned object can
      * outlive the world it came from and must be closed
      * independently.</p>
      *
-     * @return a new {@link Map} handle.
+     * @return a new {@link MapTopology} handle.
      * @throws CarlaException if the world is already closed.
      */
-    public Map getMap() {
-        return new Map(handle().GetMap());
+    public MapTopology getMap() {
+        return new MapTopology(handle().GetMap());
     }
 
     /**
@@ -314,7 +314,7 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     public Actor spawnActor(Blueprint blueprint, Transform transform, Actor parent) {
         return new Actor(handle()
-                .SpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle()));
+            .SpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle()));
     }
 
     /**
@@ -346,7 +346,7 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     public Actor trySpawnActor(Blueprint blueprint, Transform transform, Actor parent) {
         var actor = handle()
-                .TrySpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle());
+            .TrySpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle());
         return actor == null || actor.isNull() ? null : new Actor(actor);
     }
 
@@ -454,7 +454,7 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     public WalkerController spawnWalkerController(Blueprint blueprint, Transform transform, Actor parent) {
         return new WalkerController(handle()
-                .SpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle()));
+            .SpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle()));
     }
 
     /**
@@ -472,7 +472,7 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
      */
     public WalkerController trySpawnWalkerController(Blueprint blueprint, Transform transform, Actor parent) {
         var actor = handle()
-                .TrySpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle());
+            .TrySpawnActorWithParent(blueprint.handle(), transform.toNative(), parent.handle());
         return actor == null || actor.isNull() ? null : new WalkerController(actor);
     }
 
@@ -594,6 +594,201 @@ public final class World extends NativeHandle<CarlaNative.WorldHandle> {
             options.rotationFrequency(),
             options.upperFov(),
             options.lowerFov()));
+    }
+
+    /**
+     * Spawns a camera of any kind attached to the given parent actor.
+     *
+     * <p>Every camera of CARLA delivers BGRA frames; what changes is
+     * the meaning of the bytes of the pixel. The encoding tells which
+     * one it is, and the frames are decoded with the methods of
+     * {@link CameraImage}: {@link CameraImage#depthMetersAt(int, int)},
+     * {@link CameraImage#semanticTagAt(int, int)} and
+     * {@link CameraImage#instanceIdAt(int, int)}.</p>
+     *
+     * @param parent    actor to attach the camera to.
+     * @param transform local transform relative to {@code parent}.
+     * @param encoding  the kind of camera, which carries the id of the
+     *                  blueprint of the server.
+     * @param width     image width in pixels. Must be positive.
+     * @param height    image height in pixels. Must be positive.
+     * @param fov       horizontal field of view in degrees. Must be
+     *                  strictly between 0 and 180.
+     * @return a new {@link Camera}.
+     * @throws CarlaException if the world is already closed, the
+     *                        parent is invalid, or the sensor cannot
+     *                        be created.
+     */
+    public Camera spawnCamera(
+        Actor parent,
+        Transform transform,
+        CameraEncoding encoding,
+        int width,
+        int height,
+        double fov
+    ) {
+        return new Camera(handle().SpawnCamera(
+            parent.handle(),
+            transform.toNative(),
+            encoding.blueprintId(),
+            width,
+            height,
+            fov));
+    }
+
+    /**
+     * Spawns an optical flow camera attached to the given parent
+     * actor.
+     *
+     * <p>The camera sends the displacement of every point of the
+     * image, not a picture of the scene.</p>
+     *
+     * @param parent    actor to attach the camera to.
+     * @param transform local transform relative to {@code parent}.
+     * @param width     image width in pixels. Must be positive.
+     * @param height    image height in pixels. Must be positive.
+     * @param fov       horizontal field of view in degrees. Must be
+     *                  strictly between 0 and 180.
+     * @return a new {@link OpticalFlowSensor}.
+     * @throws CarlaException if the world is already closed, the
+     *                        parent is invalid, or the sensor cannot
+     *                        be created.
+     */
+    public OpticalFlowSensor spawnOpticalFlowCamera(
+        Actor parent,
+        Transform transform,
+        int width,
+        int height,
+        double fov
+    ) {
+        return new OpticalFlowSensor(handle().SpawnOpticalFlowCamera(
+            parent.handle(),
+            transform.toNative(),
+            width,
+            height,
+            fov));
+    }
+
+    /**
+     * Spawns a DVS camera attached to the given parent actor.
+     *
+     * <p>The camera sends a stream of events: one for every change
+     * of brightness of a pixel.</p>
+     *
+     * @param parent              actor to attach the camera to.
+     * @param transform           local transform relative to
+     *                            {@code parent}.
+     * @param width               image width in pixels. Must be
+     *                            positive.
+     * @param height              image height in pixels. Must be
+     *                            positive.
+     * @param fov                 horizontal field of view in degrees.
+     *                            Must be strictly between 0 and 180.
+     * @param positiveThreshold   threshold of the positive events, in
+     *                            the logarithmic scale of the
+     *                            intensity. Must be positive.
+     * @param negativeThreshold   threshold of the negative events, in
+     *                            the logarithmic scale of the
+     *                            intensity. Must be positive.
+     * @return a new {@link DvsSensor}.
+     * @throws CarlaException if the world is already closed, the
+     *                        parent is invalid, or the sensor cannot
+     *                        be created.
+     */
+    public DvsSensor spawnDvsCamera(
+        Actor parent,
+        Transform transform,
+        int width,
+        int height,
+        double fov,
+        float positiveThreshold,
+        float negativeThreshold
+    ) {
+        return new DvsSensor(handle().SpawnDvsCamera(
+            parent.handle(),
+            transform.toNative(),
+            width,
+            height,
+            fov,
+            positiveThreshold,
+            negativeThreshold));
+    }
+
+    /**
+     * Spawns a RADAR sensor attached to the given parent actor.
+     *
+     * <p>The radar sweeps a cone around itself and reports the
+     * objects it finds, with their distance, their direction and
+     * their radial speed.</p>
+     *
+     * @param parent           actor to attach the sensor to.
+     * @param transform        local transform relative to
+     *                         {@code parent}.
+     * @param horizontalFov    horizontal field of view, in degrees.
+     *                         Must be positive.
+     * @param verticalFov      vertical field of view, in degrees.
+     *                         Must be positive.
+     * @param range            how far the radar reaches, in meters.
+     *                         Must be positive.
+     * @param pointsPerSecond  how many points the radar sends per
+     *                         second. Must be positive.
+     * @return a new {@link RadarSensor}.
+     * @throws CarlaException if the world is already closed, the
+     *                        parent is invalid, or the sensor cannot
+     *                        be created.
+     */
+    public RadarSensor spawnRadar(
+        Actor parent,
+        Transform transform,
+        double horizontalFov,
+        double verticalFov,
+        double range,
+        int pointsPerSecond
+    ) {
+        return new RadarSensor(handle().SpawnRadar(
+            parent.handle(),
+            transform.toNative(),
+            horizontalFov,
+            verticalFov,
+            range,
+            pointsPerSecond));
+    }
+
+    /**
+     * Spawns a GNSS sensor attached to the given parent actor.
+     *
+     * <p>The sensor sends one measurement per tick, with the
+     * position of the parent on the Earth.</p>
+     *
+     * @param parent    actor to attach the sensor to.
+     * @param transform local transform relative to {@code parent}.
+     * @return a new {@link GnssSensor}.
+     * @throws CarlaException if the world is already closed, the
+     *                        parent is invalid, or the sensor cannot
+     *                        be created.
+     */
+    public GnssSensor spawnGnss(Actor parent, Transform transform) {
+        return new GnssSensor(handle().SpawnGnss(parent.handle(), transform.toNative()));
+    }
+
+    /**
+     * Spawns a lane invasion sensor attached to the given parent
+     * actor.
+     *
+     * <p>The sensor fires when the vehicle crosses a lane marking.
+     * The crossing is computed by the client, so the sensor only
+     * works attached to a vehicle.</p>
+     *
+     * @param parent    actor to attach the sensor to; it must be a
+     *                  vehicle.
+     * @param transform local transform relative to {@code parent}.
+     * @return a new {@link LaneInvasionSensor}.
+     * @throws CarlaException if the world is already closed, the
+     *                        parent is invalid, or the sensor cannot
+     *                        be created.
+     */
+    public LaneInvasionSensor spawnLaneInvasionSensor(Actor parent, Transform transform) {
+        return new LaneInvasionSensor(handle().SpawnLaneInvasionSensor(parent.handle(), transform.toNative()));
     }
 
     /**

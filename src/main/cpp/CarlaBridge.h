@@ -25,6 +25,7 @@
  */
 
 #include <cstddef>
+#include <atomic>
 #include <cstdint>
 #include <condition_variable>
 #include <memory>
@@ -147,6 +148,40 @@ struct WeatherParametersValue {
   float mie_scattering_scale;    ///< Mie scattering scale.
   float rayleigh_scattering_scale; ///< Rayleigh scattering scale.
   float dust_storm;              ///< Dust storm intensity in `[0, 100]`.
+};
+
+/**
+ * @brief Plain-old-data snapshot of one RADAR detection.
+ *
+ * The server reports the detection in spherical coordinates around
+ * the sensor. The Cartesian point is not sent: it is rebuilt on the
+ * Java side with
+ *
+ *     x = depth * cos(altitude) * cos(azimuth)
+ *     y = depth * cos(altitude) * sin(azimuth)
+ *     z = depth * sin(altitude)
+ */
+struct RadarDetectionValue {
+  float velocity; ///< Radial velocity, in meters per second.
+  float azimuth;  ///< Azimuth angle, in radians.
+  float altitude; ///< Altitude angle, in radians.
+  float depth;    ///< Distance to the detection, in meters.
+};
+
+/**
+ * @brief Plain-old-data snapshot of one lane marking crossed by the
+ *        lane invasion sensor.
+ *
+ * The values mirror `carla::road::element::LaneMarking`: `type` and
+ * `color` are the values of their enums, `lane_change` is a bit
+ * field (`0x01` right, `0x02` left, `0x03` both) and `width` is the
+ * width of the marking, in meters.
+ */
+struct LaneMarkingValue {
+  int type;        ///< `LaneMarking::Type`, from 0 (Other) to 10 (None).
+  int color;       ///< `LaneMarking::Color`, from 0 (Standard) to 5 (Other).
+  int lane_change; ///< `LaneMarking::LaneChange`, as a bit field.
+  double width;    ///< Width of the marking, in meters.
 };
 
 /**
@@ -495,6 +530,93 @@ public:
                                       double rotation_frequency,
                                       double upper_fov,
                                       double lower_fov) const;
+
+  /**
+   * @brief Spawns a camera of any kind attached to `parent`.
+   *
+   * Every camera of CARLA delivers its frames as a
+   * `carla::sensor::data::Image`: the RGB one, the depth one, the
+   * semantic segmentation one and the instance segmentation one all
+   * share the same BGRA buffer. What changes is the meaning of the
+   * three bytes of the pixel, and that is why the blueprint id
+   * travels with the handle: the Java side decodes the buffer
+   * according to the sensor that produced it.
+   *
+   * @param blueprint_id the id of the blueprint, for example
+   *                     `"sensor.camera.depth"`.
+   * @return a heap-allocated `CameraSensorHandle` owned by the
+   *         caller.
+   */
+  class CameraSensorHandle *SpawnCamera(const class ActorHandle &parent,
+                                        const TransformValue &transform,
+                                        const std::string &blueprint_id,
+                                        int width,
+                                        int height,
+                                        double fov) const;
+
+  /**
+   * @brief Spawns an optical flow camera attached to `parent`.
+   *
+   * The optical flow camera does not deliver an image: it delivers
+   * two floats per pixel, the displacement of the point on the image
+   * plane, in the range `[-2, 2]`.
+   *
+   * @return a heap-allocated `OpticalFlowSensorHandle` owned by the
+   *         caller.
+   */
+  class OpticalFlowSensorHandle *SpawnOpticalFlowCamera(const class ActorHandle &parent,
+                                                        const TransformValue &transform,
+                                                        int width,
+                                                        int height,
+                                                        double fov) const;
+
+  /**
+   * @brief Spawns a DVS camera attached to `parent`.
+   *
+   * The dynamic vision sensor does not deliver frames: it delivers
+   * events, one for every change of brightness of a pixel.
+   *
+   * @return a heap-allocated `DvsSensorHandle` owned by the caller.
+   */
+  class DvsSensorHandle *SpawnDvsCamera(const class ActorHandle &parent,
+                                        const TransformValue &transform,
+                                        int width,
+                                        int height,
+                                        double fov,
+                                        float positive_threshold,
+                                        float negative_threshold) const;
+
+  /**
+   * @brief Spawns a RADAR sensor attached to `parent`.
+   *
+   * @return a heap-allocated `RadarSensorHandle` owned by the caller.
+   */
+  class RadarSensorHandle *SpawnRadar(const class ActorHandle &parent,
+                                      const TransformValue &transform,
+                                      double horizontal_fov,
+                                      double vertical_fov,
+                                      double range,
+                                      int points_per_second) const;
+
+  /**
+   * @brief Spawns a GNSS sensor attached to `parent`.
+   *
+   * @return a heap-allocated `GnssSensorHandle` owned by the caller.
+   */
+  class GnssSensorHandle *SpawnGnss(const class ActorHandle &parent,
+                                    const TransformValue &transform) const;
+
+  /**
+   * @brief Spawns a lane invasion sensor attached to `parent`.
+   *
+   * The sensor has no configurable attribute, and the client itself
+   * computes the crossings: the server actor is only a placeholder.
+   *
+   * @return a heap-allocated `LaneInvasionSensorHandle` owned by the
+   *         caller.
+   */
+  class LaneInvasionSensorHandle *SpawnLaneInvasionSensor(const class ActorHandle &parent,
+                                                          const TransformValue &transform) const;
 
 private:
   std::unique_ptr<carla::client::World> world_;
@@ -1111,6 +1233,16 @@ public:
   uint32_t GetId() const;
   /// @return `true` if the server confirmed the destruction.
   bool Destroy() const;
+  /**
+   * @brief Returns the id of the blueprint of the sensor.
+   *
+   * The id tells the Java side how to read the pixels: the frames of
+   * the depth camera carry a distance, the ones of the semantic
+   * segmentation camera carry a tag, and so on.
+   *
+   * @return the blueprint id, for example `"sensor.camera.depth"`.
+   */
+  std::string GetBlueprintId() const;
 
 private:
   struct FrameData {
@@ -1302,6 +1434,424 @@ private:
 };
 
 /**
+ * @brief Owning handle to a single optical flow frame.
+ *
+ * The buffer holds two floats per pixel, in the order `(x, y)`: the
+ * displacement of the point on the image plane, in the range
+ * `[-2, 2]`.
+ */
+class OpticalFlowImageHandle {
+public:
+  /**
+   * @brief Wraps a frame of the optical flow camera.
+   *
+   * @param frame     simulation frame id.
+   * @param timestamp simulation timestamp, in seconds.
+   * @param width     image width, in pixels.
+   * @param height    image height, in pixels.
+   * @param flow      tightly packed buffer of length
+   *                 `2 * width * height`, in `(x, y)` order.
+   */
+  OpticalFlowImageHandle(size_t frame,
+                         double timestamp,
+                         uint32_t width,
+                         uint32_t height,
+                         std::vector<float> flow);
+  ~OpticalFlowImageHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  uint32_t GetWidth() const;
+  uint32_t GetHeight() const;
+
+  /// @return the number of pixels of the frame.
+  size_t PixelCount() const;
+  /// @return the size of the underlying buffer in floats.
+  size_t Size() const;
+  /// @return a pointer to the first float of the buffer.
+  const float *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  uint32_t width_;
+  uint32_t height_;
+  std::vector<float> flow_;
+};
+
+/**
+ * @brief Owning handle to a CARLA optical flow camera.
+ */
+class OpticalFlowSensorHandle {
+public:
+  explicit OpticalFlowSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~OpticalFlowSensorHandle();
+
+  /**
+   * @brief Waits for the next frame and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `OpticalFlowImageHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  OpticalFlowImageHandle *PollImage(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct FrameData {
+    size_t frame;
+    double timestamp;
+    uint32_t width;
+    uint32_t height;
+    std::vector<float> flow;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_frame_ = false;
+  FrameData latest_frame_{};
+};
+
+/**
+ * @brief Owning handle to a batch of DVS events.
+ *
+ * The buffer holds four doubles per event: `x`, `y`, the timestamp
+ * in nanoseconds and the polarity, `1` for a positive event and
+ * `-1` for a negative one.
+ */
+class DvsEventArrayHandle {
+public:
+  /**
+   * @brief Wraps a batch of events of the DVS camera.
+   *
+   * @param frame     simulation frame id.
+   * @param timestamp simulation timestamp, in seconds.
+   * @param width     image width, in pixels.
+   * @param height    image height, in pixels.
+   * @param events    tightly packed buffer of length
+   *                 `4 * event_count`, in `(x, y, t, polarity)` order.
+   */
+  DvsEventArrayHandle(size_t frame,
+                       double timestamp,
+                       uint32_t width,
+                       uint32_t height,
+                       std::vector<double> events);
+  ~DvsEventArrayHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  uint32_t GetWidth() const;
+  uint32_t GetHeight() const;
+
+  /// @return the number of events in the batch.
+  size_t EventCount() const;
+  /// @return the size of the underlying buffer in doubles.
+  size_t Size() const;
+  /// @return a pointer to the first double of the buffer.
+  const double *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  uint32_t width_;
+  uint32_t height_;
+  std::vector<double> events_;
+};
+
+/**
+ * @brief Owning handle to a CARLA DVS camera.
+ */
+class DvsSensorHandle {
+public:
+  explicit DvsSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~DvsSensorHandle();
+
+  /**
+   * @brief Waits for the next batch of events and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `DvsEventArrayHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  DvsEventArrayHandle *PollEvents(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct EventData {
+    size_t frame;
+    double timestamp;
+    uint32_t width;
+    uint32_t height;
+    std::vector<double> events;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_events_ = false;
+  EventData latest_events_{};
+};
+
+/**
+ * @brief Owning handle to a single RADAR measurement.
+ *
+ * The buffer holds four floats per detection, in the order
+ * `(velocity, azimuth, altitude, depth)`.
+ */
+class RadarMeasurementHandle {
+public:
+  /**
+   * @brief Wraps a measurement of the RADAR sensor.
+   *
+   * @param frame      simulation frame id.
+   * @param timestamp  simulation timestamp, in seconds.
+   * @param detections tightly packed buffer of length
+   *                  `4 * detection_count`, in
+   *                  `(velocity, azimuth, altitude, depth)` order.
+   */
+  RadarMeasurementHandle(size_t frame,
+                          double timestamp,
+                          std::vector<float> detections);
+  ~RadarMeasurementHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+
+  /// @return the number of detections of the measurement.
+  size_t DetectionCount() const;
+  /// @return the size of the underlying buffer in floats.
+  size_t Size() const;
+  /// @return a pointer to the first float of the buffer.
+  const float *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  std::vector<float> detections_;
+};
+
+/**
+ * @brief Owning handle to a CARLA RADAR sensor.
+ */
+class RadarSensorHandle {
+public:
+  explicit RadarSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~RadarSensorHandle();
+
+  /**
+   * @brief Waits for the next measurement and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `RadarMeasurementHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  RadarMeasurementHandle *PollMeasurement(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct MeasurementData {
+    size_t frame;
+    double timestamp;
+    std::vector<float> detections;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_measurement_ = false;
+  MeasurementData latest_measurement_{};
+};
+
+/**
+ * @brief Owning handle to a single GNSS measurement.
+ */
+class GnssMeasurementHandle {
+public:
+  /**
+   * @brief Wraps a measurement of the GNSS sensor.
+   *
+   * @param frame      simulation frame id.
+   * @param timestamp  simulation timestamp, in seconds.
+   * @param latitude   latitude, in degrees.
+   * @param longitude  longitude, in degrees.
+   * @param altitude   altitude above the sea level, in meters.
+   */
+  GnssMeasurementHandle(size_t frame,
+                        double timestamp,
+                        double latitude,
+                        double longitude,
+                        double altitude);
+  ~GnssMeasurementHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  double GetLatitude() const;
+  double GetLongitude() const;
+  double GetAltitude() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  double latitude_;
+  double longitude_;
+  double altitude_;
+};
+
+/**
+ * @brief Owning handle to a CARLA GNSS sensor.
+ */
+class GnssSensorHandle {
+public:
+  explicit GnssSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~GnssSensorHandle();
+
+  /**
+   * @brief Waits for the next measurement and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `GnssMeasurementHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  GnssMeasurementHandle *PollMeasurement(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct MeasurementData {
+    size_t frame;
+    double timestamp;
+    double latitude;
+    double longitude;
+    double altitude;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_measurement_ = false;
+  MeasurementData latest_measurement_{};
+};
+
+/**
+ * @brief Owning handle to a single lane invasion event.
+ */
+class LaneInvasionEventHandle {
+public:
+  /**
+   * @brief Wraps a lane invasion event.
+   *
+   * @param frame     simulation frame id.
+   * @param timestamp simulation timestamp, in seconds.
+   * @param actor_id  id of the actor that crossed the line.
+   * @param markings  the lane markings that were crossed.
+   */
+  LaneInvasionEventHandle(size_t frame,
+                           double timestamp,
+                           uint32_t actor_id,
+                           std::vector<double> markings);
+  ~LaneInvasionEventHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  uint32_t GetActorId() const;
+
+  /// @return the number of crossed lane markings.
+  size_t MarkingCount() const;
+  /// @return the size of the underlying buffer in doubles.
+  size_t Size() const;
+  /// @return a pointer to the first double of the buffer.
+  ///
+  /// The buffer holds four doubles per marking, in the order
+  /// `(type, color, lane change, width)`.
+  const double *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  uint32_t actor_id_;
+  std::vector<double> markings_;
+};
+
+/**
+ * @brief Owning handle to a CARLA lane invasion sensor.
+ */
+class LaneInvasionSensorHandle {
+public:
+  explicit LaneInvasionSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~LaneInvasionSensorHandle();
+
+  /**
+   * @brief Waits for the next event and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `LaneInvasionEventHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  LaneInvasionEventHandle *PollEvent(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+  /**
+   * @brief Returns how many times the callback of the client fired.
+   *
+   * The lane invasion sensor is computed by the client, not by the
+   * server: the actor of the server is a placeholder. This counter
+   * says how many times the client called back with a new frame, and
+   * it tells a sensor that does not work from a sensor that simply
+   * did not see a crossing.
+   *
+   * @return the number of callbacks.
+   */
+  uint64_t GetCallbackCount() const;
+
+  /**
+   * @brief Returns how many lane markings were crossed so far.
+   *
+   * @return the number of markings of every event of the sensor.
+   */
+  uint64_t GetCrossedMarkingCount() const;
+
+private:
+  struct EventData {
+    size_t frame;
+    double timestamp;
+    uint32_t actor_id;
+    std::vector<double> markings;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_event_ = false;
+  EventData latest_event_{};
+  std::atomic<uint64_t> callback_count_{0u};
+  std::atomic<uint64_t> crossed_markings_{0u};
+};
+
+/**
  * @brief Owning handle to a list of actors.
  */
 class ActorListHandle {
@@ -1346,6 +1896,16 @@ void DeleteCollisionSensorHandle(CollisionSensorHandle *handle);
 void DeleteCollisionEventHandle(CollisionEventHandle *handle);
 void DeleteLidarSensorHandle(LidarSensorHandle *handle);
 void DeleteLidarMeasurementHandle(LidarMeasurementHandle *handle);
+void DeleteOpticalFlowSensorHandle(OpticalFlowSensorHandle *handle);
+void DeleteOpticalFlowImageHandle(OpticalFlowImageHandle *handle);
+void DeleteDvsSensorHandle(DvsSensorHandle *handle);
+void DeleteDvsEventArrayHandle(DvsEventArrayHandle *handle);
+void DeleteRadarSensorHandle(RadarSensorHandle *handle);
+void DeleteRadarMeasurementHandle(RadarMeasurementHandle *handle);
+void DeleteGnssSensorHandle(GnssSensorHandle *handle);
+void DeleteGnssMeasurementHandle(GnssMeasurementHandle *handle);
+void DeleteLaneInvasionSensorHandle(LaneInvasionSensorHandle *handle);
+void DeleteLaneInvasionEventHandle(LaneInvasionEventHandle *handle);
 /// @}
 
 } // namespace carlajava

@@ -1,7 +1,7 @@
 package org.carla.javacpp.agents.navigation;
 
 import org.carla.javacpp.api.Location;
-import org.carla.javacpp.api.Map;
+import org.carla.javacpp.api.MapTopology;
 import org.carla.javacpp.api.Waypoint;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for {@link GlobalRoutePlanner} using Mockito to stub
- * the native-backed {@link Map} and {@link Waypoint} types.
+ * the native-backed {@link MapTopology} and {@link Waypoint} types.
  *
  * <p>Reimplementation test suite for the algorithm in
  * {@code agents/navigation/global_route_planner.py} from CARLA
@@ -34,7 +34,7 @@ import static org.mockito.Mockito.when;
  * exercised without a running CARLA simulator:
  * <ul>
  *   <li>Constructor argument validation (passes now)</li>
- *   <li>{@link Map} is treated as a borrow (passes now)</li>
+ *   <li>{@link MapTopology} is treated as a borrow (passes now)</li>
  *   <li>{@link GlobalRoutePlanner#close()} is idempotent
  *       (passes now)</li>
  *   <li>{@link GlobalRoutePlanner#classifyManeuver(Waypoint, Waypoint)}
@@ -49,7 +49,7 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 class GlobalRoutePlannerTest {
 
-    @Mock Map mockMap;
+    @Mock MapTopology mockMap;
 
     private GlobalRoutePlanner planner;
 
