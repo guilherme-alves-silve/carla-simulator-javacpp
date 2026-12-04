@@ -1,0 +1,60 @@
+// Notebook 05 - the pure RL environment running inside the notebook
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+//
+// The classes of the java-rl-dqn-to-rainbow project are only on the
+// classpath when the project was built and added to it.
+import ai.djl.ndarray.NDManager;
+
+import br.com.guialves.rflr.execs.carla.CarlaEnv;
+import br.com.guialves.rflr.gymnasium4j.ActionSpaceType;
+import br.com.guialves.rflr.python.PythonRuntime;
+
+import java.util.Locale;
+%%%
+#MD # Notebook 05 — The pure RL environment running inside the notebook
+
+Goal: the `CarlaEnv` of the project (65 actions, no PID) running on the Java kernel, with DJL for the observation and the CPython bridge for the action space.
+
+This notebook needs the **java-rl-dqn-to-rainbow** project on the classpath, with its DJL and CPython dependencies.
+%%%
+// The framework uses Python objects for the action space: the embedded CPython has to come up
+PythonRuntime.initPython();
+System.out.println("embedded CPython = ok");
+// The observation tensor uses DJL
+var manager = NDManager.newBaseManager();
+System.out.println("DJL engine = " + manager.getEngine().getEngineName());
+%%%
+// The pure RL env: 13 steerings x 5 accelerations = 65 actions, no PID in the loop
+var env = new CarlaEnv();
+System.out.println(env.envName() + " | actions: " + env.actionSpaceStr() + " | observation: " + env.observationSpaceStr());
+var reset = env.reset(manager);
+System.out.println("state = " + reset.state().getShape() + " (" + reset.state().getDataType() + ")");
+System.out.println("reset info = " + reset.info());
+reset.close();
+%%%
+// 120 steps: action 34 = steer 0.0 + accel 1.0 (full throttle)
+// The engine needs ~1 s to start moving, so 20 steps are not enough
+for (int step = 1; step <= 120; step++) {
+  try (var action = ActionSpaceType.DISCRETE.get(34)) {
+    var res = env.step(action, manager);
+    var info = res.info();
+    if (step % 20 == 0 || step == 1) {
+      System.out.println(String.format(Locale.ROOT,
+          "step %3d | reward=%+.4f | cosYaw=%+.3f dist=%.2f progress=%+.3f col=%s speed=%.1f km/h | term=%s trunc=%s",
+          step, res.reward(), (Double) info.get("cosYaw"), (Double) info.get("distance"),
+          (Double) info.get("progress"), info.get("collision"), (Double) info.get("speedKmh"),
+          res.term(), res.trunc()));
+    }
+    res.close();
+  }
+}
+%%%
+// The camera image: the env keeps the last frame
+var img = env.render();
+System.out.println("frame = " + img.getWidth() + "x" + img.getHeight() + " px");
+%%%
+// Close the env: the server goes back to its original state
+env.close();
+manager.close();
+System.out.println("env closed");

@@ -17,6 +17,9 @@ class ValueTypesTest {
     private static final double ROTATION_PITCH = 4.0;
     private static final double ROTATION_YAW = 5.0;
     private static final double ROTATION_ROLL = 6.0;
+    private static final double VECTOR_X = 7.0;
+    private static final double VECTOR_Y = 8.0;
+    private static final double VECTOR_Z = 9.0;
 
     @Test
     void valueObjectsExposePythonLikeFields() {
@@ -26,5 +29,14 @@ class ValueTypesTest {
 
         assertEquals(LOCATION_X, transform.location().x());
         assertEquals(ROTATION_YAW, transform.rotation().yaw());
+    }
+
+    @Test
+    void theVectorExposesTheThreeComponents() {
+        var vector = new Vector3D(VECTOR_X, VECTOR_Y, VECTOR_Z);
+
+        assertEquals(VECTOR_X, vector.x());
+        assertEquals(VECTOR_Y, vector.y());
+        assertEquals(VECTOR_Z, vector.z());
     }
 }

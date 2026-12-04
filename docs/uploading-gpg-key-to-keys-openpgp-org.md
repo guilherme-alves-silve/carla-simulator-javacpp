@@ -10,14 +10,14 @@ Error: Upload session expired. Please try again.
 ## Steps (command line — recommended)
 
 1. **Export your public key** (use the long key ID or fingerprint):
-   ```bash
-   gpg --armor --export YOUR_KEY_ID
-   ```
+```bash
+gpg --armor --export YOUR_KEY_ID
+```
 
 2. **Send the key directly to the keyserver**:
-   ```bash
-   gpg --keyserver keys.openpgp.org --send-keys YOUR_KEY_ID
-   ```
+```bash
+gpg --keyserver keys.openpgp.org --send-keys YOUR_KEY_ID
+```
 
 3. **Check your inbox immediately.** The keyserver emails a confirmation link to each UID (email address) on your key. Click it as soon as it arrives — the session has a short expiration window (roughly 30 minutes).
 

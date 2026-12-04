@@ -3,6 +3,7 @@ package org.carla.javacpp.binding;
 import org.bytedeco.javacpp.Loader;
 import org.bytedeco.javacpp.BytePointer;
 import org.bytedeco.javacpp.FloatPointer;
+import org.bytedeco.javacpp.DoublePointer;
 import org.bytedeco.javacpp.Pointer;
 import org.bytedeco.javacpp.annotation.ByRef;
 import org.bytedeco.javacpp.annotation.ByVal;
@@ -103,6 +104,29 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     @NoOffset
+    public static class Vector3DValue extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public Vector3DValue() {
+            allocate();
+        }
+
+        private native void allocate();
+
+        public native double x();
+        public native Vector3DValue x(double value);
+
+        public native double y();
+        public native Vector3DValue y(double value);
+
+        public native double z();
+        public native Vector3DValue z(double value);
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
     public static class RotationValue extends Pointer {
         static {
             CarlaNative.load();
@@ -170,6 +194,32 @@ public final class CarlaNative {
 
         public native double fixed_delta_seconds();
         public native WorldSettingsValue fixed_delta_seconds(double value);
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class RandomLocationValue extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public RandomLocationValue() {
+            allocate();
+        }
+
+        private native void allocate();
+
+        public native boolean found();
+        public native RandomLocationValue found(boolean value);
+
+        public native double x();
+        public native RandomLocationValue x(double value);
+
+        public native double y();
+        public native RandomLocationValue y(double value);
+
+        public native double z();
+        public native RandomLocationValue z(double value);
     }
 
     @Namespace("carlajava")
@@ -245,6 +295,8 @@ public final class CarlaNative {
 
         public native WorldHandle GetWorld();
 
+        public native WorldHandle LoadWorld(@StdString String mapName);
+
         public native @StdString String StartRecorder(@StdString String name, boolean additionalData);
 
         public native void StopRecorder();
@@ -273,6 +325,12 @@ public final class CarlaNative {
         public native void SetReplayerIgnoreHero(boolean ignoreHero);
 
         public native void SetReplayerIgnoreSpectator(boolean ignoreSpectator);
+
+        public native StringListHandle GetAvailableMaps();
+
+        public native @StdString String GetServerVersion();
+
+        public native @StdString String GetClientVersion();
     }
 
     @Namespace("carlajava")
@@ -292,6 +350,12 @@ public final class CarlaNative {
 
         public native TransformListHandle GetSpawnPoints();
 
+        public native ActorHandle GetSpectator();
+
+        public native ActorHandle GetActor(@Cast("uint64_t") long actorId);
+
+        public native DebugHelperHandle MakeDebugHelper();
+
         @ByVal
         public native WorldSettingsValue GetSettings();
 
@@ -304,9 +368,26 @@ public final class CarlaNative {
 
         public native void SetWeather(@ByRef WeatherParametersValue weather);
 
+        @ByVal
+        public native RandomLocationValue GetRandomLocationFromNavigation();
+
+        public native void SetPedestriansCrossFactor(float percentage);
+
+        public native void SetPedestriansSeed(@Cast("uint32_t") long seed);
+
         public native ActorHandle SpawnActor(@ByRef BlueprintHandle blueprint, @ByRef TransformValue transform);
 
         public native ActorHandle TrySpawnActor(@ByRef BlueprintHandle blueprint, @ByRef TransformValue transform);
+
+        public native ActorHandle SpawnActorWithParent(
+            @ByRef BlueprintHandle blueprint,
+            @ByRef TransformValue transform,
+            @ByRef ActorHandle parent);
+
+        public native ActorHandle TrySpawnActorWithParent(
+            @ByRef BlueprintHandle blueprint,
+            @ByRef TransformValue transform,
+            @ByRef ActorHandle parent);
 
         public native CameraSensorHandle SpawnRgbCamera(
             @ByRef ActorHandle parent,
@@ -314,6 +395,46 @@ public final class CarlaNative {
             int width,
             int height,
             double fov);
+
+        public native CameraSensorHandle SpawnCamera(
+            @ByRef ActorHandle parent,
+            @ByRef TransformValue transform,
+            @StdString String blueprintId,
+            int width,
+            int height,
+            double fov);
+
+        public native OpticalFlowSensorHandle SpawnOpticalFlowCamera(
+            @ByRef ActorHandle parent,
+            @ByRef TransformValue transform,
+            int width,
+            int height,
+            double fov);
+
+        public native DvsSensorHandle SpawnDvsCamera(
+            @ByRef ActorHandle parent,
+            @ByRef TransformValue transform,
+            int width,
+            int height,
+            double fov,
+            float positiveThreshold,
+            float negativeThreshold);
+
+        public native RadarSensorHandle SpawnRadar(
+            @ByRef ActorHandle parent,
+            @ByRef TransformValue transform,
+            double horizontalFov,
+            double verticalFov,
+            double range,
+            int pointsPerSecond);
+
+        public native GnssSensorHandle SpawnGnss(
+            @ByRef ActorHandle parent,
+            @ByRef TransformValue transform);
+
+        public native LaneInvasionSensorHandle SpawnLaneInvasionSensor(
+            @ByRef ActorHandle parent,
+            @ByRef TransformValue transform);
 
         public native CollisionSensorHandle SpawnCollisionSensor(
             @ByRef ActorHandle parent,
@@ -332,6 +453,58 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     @NoOffset
+    public static class DebugHelperHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native void DrawPoint(
+            @ByRef LocationValue location,
+            float size,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void DrawLine(
+            @ByRef LocationValue begin,
+            @ByRef LocationValue end,
+            float thickness,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void DrawArrow(
+            @ByRef LocationValue begin,
+            @ByRef LocationValue end,
+            float thickness,
+            float arrowSize,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void DrawString(
+            @ByRef LocationValue location,
+            @StdString String text,
+            boolean drawShadow,
+            int r,
+            int g,
+            int b,
+            float lifeTime,
+            boolean persistentLines);
+
+        public native void ClearDebugShape();
+
+        public native void ClearDebugString();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
     public static class MapHandle extends Pointer {
         static {
             CarlaNative.load();
@@ -342,6 +515,22 @@ public final class CarlaNative {
         public native WaypointHandle GetWaypoint(@ByRef LocationValue location, boolean projectToRoad);
 
         public native WaypointListHandle GenerateWaypoints(double distance);
+
+        public native TopologyHandle GetTopology();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class TopologyHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long Size();
+
+        public native WaypointHandle GetPrevious(long index);
+
+        public native WaypointHandle GetNext(long index);
     }
 
     @Namespace("carlajava")
@@ -439,6 +628,29 @@ public final class CarlaNative {
         @ByVal
         public native TransformValue GetTransform();
 
+        public native ActorHandle GetParent();
+
+        public native void SetTransform(@ByRef TransformValue transform);
+
+        public native void SetLocation(@ByRef LocationValue location);
+
+        @ByVal
+        public native Vector3DValue GetVelocity();
+
+        @ByVal
+        public native Vector3DValue GetAngularVelocity();
+
+        @ByVal
+        public native Vector3DValue GetAcceleration();
+
+        public native void SetSimulatePhysics(boolean enabled);
+
+        public native boolean IsAlive();
+
+        public native boolean IsDormant();
+
+        public native boolean IsActive();
+
         public native boolean Destroy();
 
         public native void SetAutopilot(boolean enabled, @Cast("uint16_t") int trafficManagerPort);
@@ -449,6 +661,31 @@ public final class CarlaNative {
             float brake,
             boolean handBrake,
             boolean reverse);
+
+        public native void ApplyWalkerControl(
+            float directionX,
+            float directionY,
+            float directionZ,
+            float speed,
+            boolean jump);
+
+        public native float GetWalkerControlDirectionX();
+
+        public native float GetWalkerControlDirectionY();
+
+        public native float GetWalkerControlDirectionZ();
+
+        public native float GetWalkerControlSpeed();
+
+        public native boolean GetWalkerControlJump();
+
+        public native void StartWalkerController();
+
+        public native void StopWalkerController();
+
+        public native void GoToLocationWalkerController(@ByRef LocationValue destination);
+
+        public native void SetWalkerControllerMaxSpeed(float maxSpeed);
     }
 
     @Namespace("carlajava")
@@ -462,6 +699,18 @@ public final class CarlaNative {
 
         @ByVal
         public native TransformValue Get(long index);
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class StringListHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long Size();
+
+        public native @StdString String Get(long index);
     }
 
     @Namespace("carlajava")
@@ -488,8 +737,9 @@ public final class CarlaNative {
         public native @Cast("uint32_t") long GetId();
 
         public native boolean Destroy();
-    }
 
+        public native @StdString String GetBlueprintId();
+    }
     @Namespace("carlajava")
     @NoOffset
     public static class CameraImageHandle extends Pointer {
@@ -587,10 +837,190 @@ public final class CarlaNative {
     }
 
     @Namespace("carlajava")
+    @NoOffset
+    public static class OpticalFlowSensorHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native OpticalFlowImageHandle PollImage(long timeoutMillis);
+
+        public native @Cast("uint32_t") long GetId();
+
+        public native boolean Destroy();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class OpticalFlowImageHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long GetFrame();
+
+        public native double GetTimestamp();
+
+        public native @Cast("uint32_t") int GetWidth();
+
+        public native @Cast("uint32_t") int GetHeight();
+
+        public native long PixelCount();
+
+        public native long Size();
+
+        @Cast("const float*")
+        public native FloatPointer Data();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class DvsSensorHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native DvsEventArrayHandle PollEvents(long timeoutMillis);
+
+        public native @Cast("uint32_t") long GetId();
+
+        public native boolean Destroy();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class DvsEventArrayHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long GetFrame();
+
+        public native double GetTimestamp();
+
+        public native @Cast("uint32_t") int GetWidth();
+
+        public native @Cast("uint32_t") int GetHeight();
+
+        public native long EventCount();
+
+        public native long Size();
+
+        @Cast("const double*")
+        public native DoublePointer Data();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class RadarSensorHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native RadarMeasurementHandle PollMeasurement(long timeoutMillis);
+
+        public native @Cast("uint32_t") long GetId();
+
+        public native boolean Destroy();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class RadarMeasurementHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long GetFrame();
+
+        public native double GetTimestamp();
+
+        public native long DetectionCount();
+
+        public native long Size();
+
+        @Cast("const float*")
+        public native FloatPointer Data();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class GnssSensorHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native GnssMeasurementHandle PollMeasurement(long timeoutMillis);
+
+        public native @Cast("uint32_t") long GetId();
+
+        public native boolean Destroy();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class GnssMeasurementHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long GetFrame();
+
+        public native double GetTimestamp();
+
+        public native double GetLatitude();
+
+        public native double GetLongitude();
+
+        public native double GetAltitude();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class LaneInvasionSensorHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native LaneInvasionEventHandle PollEvent(long timeoutMillis);
+
+        public native @Cast("uint32_t") long GetId();
+
+        public native @Cast("uint64_t") long GetCallbackCount();
+
+        public native @Cast("uint64_t") long GetCrossedMarkingCount();
+        public native boolean Destroy();
+    }
+
+    @Namespace("carlajava")
+    @NoOffset
+    public static class LaneInvasionEventHandle extends Pointer {
+        static {
+            CarlaNative.load();
+        }
+
+        public native long GetFrame();
+
+        public native double GetTimestamp();
+
+        public native @Cast("uint32_t") long GetActorId();
+
+        public native long MarkingCount();
+
+        public native long Size();
+
+        @Cast("const double*")
+        public native DoublePointer Data();
+    }
+
+    @Namespace("carlajava")
     public static native void DeleteClientHandle(ClientHandle handle);
 
     @Namespace("carlajava")
     public static native void DeleteWorldHandle(WorldHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteDebugHelperHandle(DebugHelperHandle handle);
 
     @Namespace("carlajava")
     public static native void DeleteMapHandle(MapHandle handle);
@@ -600,6 +1030,9 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     public static native void DeleteWaypointListHandle(WaypointListHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteTopologyHandle(TopologyHandle handle);
 
     @Namespace("carlajava")
     public static native void DeleteBlueprintLibraryHandle(BlueprintLibraryHandle handle);
@@ -620,6 +1053,9 @@ public final class CarlaNative {
     public static native void DeleteTransformListHandle(TransformListHandle handle);
 
     @Namespace("carlajava")
+    public static native void DeleteStringListHandle(StringListHandle handle);
+
+    @Namespace("carlajava")
     public static native void DeleteCameraSensorHandle(CameraSensorHandle handle);
 
     @Namespace("carlajava")
@@ -636,4 +1072,34 @@ public final class CarlaNative {
 
     @Namespace("carlajava")
     public static native void DeleteLidarMeasurementHandle(LidarMeasurementHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteOpticalFlowSensorHandle(OpticalFlowSensorHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteOpticalFlowImageHandle(OpticalFlowImageHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteDvsSensorHandle(DvsSensorHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteDvsEventArrayHandle(DvsEventArrayHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteRadarSensorHandle(RadarSensorHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteRadarMeasurementHandle(RadarMeasurementHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteGnssSensorHandle(GnssSensorHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteGnssMeasurementHandle(GnssMeasurementHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteLaneInvasionSensorHandle(LaneInvasionSensorHandle handle);
+
+    @Namespace("carlajava")
+    public static native void DeleteLaneInvasionEventHandle(LaneInvasionEventHandle handle);
 }

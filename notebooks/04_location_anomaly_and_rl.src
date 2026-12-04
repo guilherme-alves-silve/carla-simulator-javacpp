@@ -1,0 +1,193 @@
+// Notebook 04 - the getLocation() anomaly and a hand written pure RL loop
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+//
+// The classes of the java-rl-dqn-to-rainbow project are optional: they are
+// only on the classpath when the project was built and added to it.
+import java.time.Duration;
+import java.util.Locale;
+
+import br.com.guialves.rflr.execs.carla.CarlaEnvConfig;
+import br.com.guialves.rflr.execs.carla.CarlaRewardFunction;
+
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.Color;
+import org.carla.javacpp.api.Location;
+import org.carla.javacpp.api.Rotation;
+import org.carla.javacpp.api.Transform;
+import org.carla.javacpp.api.VehicleControl;
+%%%
+#MD # Notebook 04 — The `getLocation()` anomaly + a hand written pure RL loop
+
+Two things: (1) why `getLocation()` returns (0,0,0) right after the spawn; (2) run the pure RL loop by hand, with the real reward of the project.
+
+This notebook needs the **java-rl-dqn-to-rainbow** project on the classpath: the action space and the reward function come from it.
+%%%
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
+var world = client.getWorld();
+// Reload the map: earlier runs may have left orphan actors blocking the spawns
+System.out.println("actors before loadWorld = " + world.getActors().size());
+client.loadWorld("Town02_Opt");
+world = client.getWorld();
+System.out.println("actors after loadWorld = " + world.getActors().size());
+// RECOVERY. A previous run may have left the world in synchronous mode:
+// the shutdown hook below only runs when the kernel exits cleanly, and an
+// interrupted or killed kernel never runs it. In synchronous mode the
+// server only advances the simulation when a client ticks it, so the
+// simulator freezes (measured: 0 frames in 4 seconds, against 1192 in
+// asynchronous mode). The fixed delta goes to null together with the
+// mode: the server then applies the change without waiting for a frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("world mode: synchronous=" + world.getSettings().synchronousMode()
+    + " (false: the simulator advances on its own)");
+// Safety net for the synchronous mode: when the kernel is shut down or
+// restarted, the world goes back to the asynchronous mode.
+final var worldOnShutdown = world;
+Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+  try {
+    client.setTimeout(Duration.ofSeconds(5));
+    worldOnShutdown.applySettings(worldOnShutdown.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+    System.out.println("shutdown: the world is asynchronous again");
+  } catch (Throwable gone) {
+    // the server may be gone already
+  }
+}));
+var spawns = world.getSpawnPoints();
+var sp = spawns.get(0);
+System.out.println("requested transform = " + sp.location());
+%%%
+// Vehicle: is the transform propagated by the server?
+//
+// The test only means something in synchronous mode: the state of an actor
+// right after the spawn comes from a frame that does not exist yet, and
+// the server only produces frames when a client ticks it. The mode is
+// enabled here and left at the end of the cell, so the simulator keeps
+// running between the cells.
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+var bpv = world.getBlueprintLibrary().find("vehicle.nissan.patrol");
+var veh = world.trySpawnVehicle(bpv, sp);
+System.out.println("getLocation()  (no tick) = " + veh.getLocation());
+System.out.println("getTransform() (no tick) = " + veh.getTransform().location());
+world.tick();
+System.out.println("getLocation()  (1 tick)   = " + veh.getLocation());
+System.out.println("getRotation()  (1 tick)   = " + veh.getTransform().rotation());
+// Back to the asynchronous mode: the simulator has to advance on its own
+// again, or the view of the simulator stays frozen.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+%%%
+// Walker: the same test (the walker read (0,0,0) in notebook 03)
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+var walkerLocation = world.getRandomLocationFromNavigation().orElseThrow();
+var bpw = world.getBlueprintLibrary().find("walker.pedestrian.0001");
+var walk = world.trySpawnWalker(bpw, new Transform(walkerLocation, new Rotation(0.0, 0.0, 0.0)));
+if (walk == null) {
+  System.out.println("walker NOT spawned at " + walkerLocation);
+} else {
+  System.out.println("walker spawned at " + walkerLocation);
+  System.out.println("walker getLocation() (no tick) = " + walk.getLocation());
+  world.tick();
+  System.out.println("walker getLocation() (1 tick)   = " + walk.getLocation());
+  System.out.println("walker getTransform() (1 tick) = " + walk.getTransform().location());
+}
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+%%%
+// The pure RL action space: 13 steerings x 5 accelerations = 65
+var cfg = CarlaEnvConfig.defaults();
+System.out.println("number of actions = " + cfg.numberOfActions());
+for (int i : new int[] { 0, 1, 12, 13, 32, 64 }) {
+  System.out.println(String.format(Locale.ROOT, "action %2d -> steer %+.2f | accel %+.2f", i, cfg.steerOf(i), cfg.accelerationOf(i)));
+}
+%%%
+// The pure RL loop, written by hand: no PID, only steering + acceleration
+var map = world.getMap();
+var location = veh.getLocation();
+var wp0 = map.getWaypoint(location, true);
+var wpLocation = wp0.getTransform().location();
+var wpYaw = wp0.getTransform().rotation().yaw();
+wp0.close();
+System.out.println("projected waypoint = " + wpLocation + " yaw=" + wpYaw);
+%%%
+// Loop: 60 steps. CAREFUL with the encoding: index = steer*5 + accel
+// 32 -> steer 0.0 + accel 0.0 (COASTING, it does not accelerate!); 34 -> steer 0.0 + accel 1.0
+double totalReward = 0.0;
+// The debug helper: the route the ego is following is drawn in the
+// window of the simulator, the way the tutorial does it.
+var debug = world.getDebugHelper();
+debug.clearDebugShapes();
+debug.clearDebugStrings();
+// The synchronous mode is on while the loop runs: the 60 ticks below are
+// the only frames the simulation gets, so the episode is reproducible.
+world.applySettings(world.getSettings().synchronousMode(true).fixedDeltaSeconds(1.0 / 30.0));
+for (int step = 1; step <= 60; step++) {
+  var action = 34; // steer 0.0, accel 1.0 (full throttle)
+  var steer = cfg.steerOf(action);
+  var accel = cfg.accelerationOf(action);
+  var throttle = Math.max(accel, 0.0);
+  var brake = Math.max(-accel, 0.0);
+  veh.applyControl(new VehicleControl().throttle((float) throttle).steer((float) steer).brake((float) brake));
+  world.tick();
+
+  // The navigation route ahead of the ego: the waypoints of the road,
+  // every 2 meters. The points live for a couple of seconds and are not
+  // persistent, so the line follows the car instead of piling up
+  // behind it.
+  //
+  // The simulator draws a point on the screen: the size is the number of
+  // pixels divided by one hundred, so 0.12 is a marker of twelve pixels
+  // whatever the distance to the camera.
+  //
+  // The point goes half a meter ABOVE the road: the waypoints are on the
+  // surface of the road, and a shape drawn exactly on the surface is
+  // hidden by it.
+  final double LIFT = 0.5;
+  var v = veh.getLocation();
+  var wpx = map.getWaypoint(v, true);
+  try (var ahead = wpx.next(2.0)) {
+    for (int i = 0; i < Math.min(ahead.size(), 12); i++) {
+      // Every waypoint of the list is a handle of its own.
+      try (var wp = ahead.get(i)) {
+        var p = wp.getTransform().location();
+        debug.drawPoint(new Location(p.x(), p.y(), p.z() + LIFT),
+            0.12f, Color.green(), 2f, false);
+      }
+    }
+  }
+
+  if (step % 10 == 0) {
+    var wl = wpx.getTransform().location();
+    var wyaw = wpx.getTransform().rotation().yaw();
+    var vyaw = veh.getTransform().rotation().yaw();
+    var comps = CarlaRewardFunction.compute(v.x(), v.y(), vyaw, wl.x(), wl.y(), wyaw, false, 0.5);
+    var r = comps.reward(cfg.lambdaCosYaw(), cfg.lambdaDistance(), cfg.lambdaCollision(), cfg.lambdaProgress());
+    totalReward += r;
+    System.out.println(String.format(Locale.ROOT, "step %2d | action=%d steer=%+.2f accel=%+.2f | pos=(%.1f, %.1f) | dist=%.2f cosYaw=%.3f | reward=%.3f", step, action, steer, accel, v.x(), v.y(), comps.distance(), comps.cosYawDiff(), r));
+
+    // The telemetry above the car: the speed comes from the velocity of
+    // the actor, the reward from the project.
+    var velocity = veh.getVelocity();
+    var speedKmh = Math.hypot(velocity.x(), velocity.y()) * 3.6;
+    debug.drawString(new Location(v.x(), v.y(), v.z() + 3.0),
+        String.format(Locale.ROOT, "step %d | reward %+.2f | %.0f km/h", step, r, speedKmh),
+        false, Color.yellow(), 2f, false);
+  }
+  wpx.close();
+}
+System.out.println(String.format(Locale.ROOT, "accumulated reward = %.3f", totalReward));
+// Back to the asynchronous mode: the simulator has to advance on its own
+// again, or the view of the simulator stays frozen.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+%%%
+// destroyAndClose() removes the actor from the server and releases the
+// native handle. The reverse order does not work: a closed handle can
+// no longer reach the server.
+veh.destroyAndClose();
+if (walk != null) { walk.destroyAndClose(); }
+debug.clearDebugShapes();
+debug.clearDebugStrings();
+debug.close();
+// The world is already asynchronous - every cell that ticks turns the
+// synchronous mode off again. This line is the safety net for a run that
+// stops in the middle of a cell.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("sync = " + world.getSettings().synchronousMode());

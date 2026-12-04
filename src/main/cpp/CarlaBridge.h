@@ -25,6 +25,7 @@
  */
 
 #include <cstddef>
+#include <atomic>
 #include <cstdint>
 #include <condition_variable>
 #include <memory>
@@ -41,8 +42,11 @@ namespace carla {
         class BlueprintLibrary;
         class ActorBlueprint;
         class Client;
+        class DebugHelper;
         class Map;
         class Sensor;
+        class Walker;
+        class WalkerAIController;
         class Waypoint;
         class World;
     } // namespace client
@@ -86,6 +90,19 @@ struct TransformValue {
 };
 
 /**
+ * @brief Plain-old-data 3D vector used as a JNI argument type.
+ *
+ * It carries the velocities, the accelerations and the bounding boxes
+ * of the actors. The coordinates are in meters (or meters per second),
+ * in the CARLA world frame: `+x` is forward, `+y` is right, `+z` is up.
+ */
+struct Vector3DValue {
+  double x; ///< Forward component.
+  double y; ///< Right component.
+  double z; ///< Up component.
+};
+
+/**
  * @brief Plain-old-data snapshot of a world's simulation
  *        settings.
  */
@@ -94,6 +111,20 @@ struct WorldSettingsValue {
   bool no_rendering_mode;       ///< Skip rendering on the server.
   bool has_fixed_delta_seconds; ///< Whether @ref fixed_delta_seconds is meaningful.
   double fixed_delta_seconds;   ///< Optional fixed delta in seconds.
+};
+
+/**
+ * @brief Plain-old-data result of a random navigation query.
+ *
+ * The CARLA client API returns a `boost::optional<geom::Location>`
+ * for the pedestrian navigation mesh; this structure carries the
+ * same information across the JNI boundary without the optional.
+ */
+struct RandomLocationValue {
+  bool found;    ///< Whether the navigation mesh produced a location.
+  double x;      ///< Forward distance of the location, in meters.
+  double y;      ///< Right distance of the location, in meters.
+  double z;      ///< Up distance of the location, in meters.
 };
 
 /**
@@ -117,6 +148,40 @@ struct WeatherParametersValue {
   float mie_scattering_scale;    ///< Mie scattering scale.
   float rayleigh_scattering_scale; ///< Rayleigh scattering scale.
   float dust_storm;              ///< Dust storm intensity in `[0, 100]`.
+};
+
+/**
+ * @brief Plain-old-data snapshot of one RADAR detection.
+ *
+ * The server reports the detection in spherical coordinates around
+ * the sensor. The Cartesian point is not sent: it is rebuilt on the
+ * Java side with
+ *
+ *     x = depth * cos(altitude) * cos(azimuth)
+ *     y = depth * cos(altitude) * sin(azimuth)
+ *     z = depth * sin(altitude)
+ */
+struct RadarDetectionValue {
+  float velocity; ///< Radial velocity, in meters per second.
+  float azimuth;  ///< Azimuth angle, in radians.
+  float altitude; ///< Altitude angle, in radians.
+  float depth;    ///< Distance to the detection, in meters.
+};
+
+/**
+ * @brief Plain-old-data snapshot of one lane marking crossed by the
+ *        lane invasion sensor.
+ *
+ * The values mirror `carla::road::element::LaneMarking`: `type` and
+ * `color` are the values of their enums, `lane_change` is a bit
+ * field (`0x01` right, `0x02` left, `0x03` both) and `width` is the
+ * width of the marking, in meters.
+ */
+struct LaneMarkingValue {
+  int type;        ///< `LaneMarking::Type`, from 0 (Other) to 10 (None).
+  int color;       ///< `LaneMarking::Color`, from 0 (Standard) to 5 (Other).
+  int lane_change; ///< `LaneMarking::LaneChange`, as a bit field.
+  double width;    ///< Width of the marking, in meters.
 };
 
 /**
@@ -152,6 +217,20 @@ public:
    *         `DeleteWorldHandle`.
    */
   class WorldHandle *GetWorld() const;
+
+  /**
+   * @brief Loads a map on the server and returns the new world.
+   *
+   * The call blocks until the server has loaded the map and the
+   * episode has been restarted. Every actor of the previous episode
+   * is destroyed.
+   *
+   * @param map_name short name of the map (for example
+   *                 `"Town02_Opt"`), not the full OpenDRIVE path.
+   * @return a heap-allocated `WorldHandle` owned by the caller.
+   * @throws std::runtime_error if the server does not know the map.
+   */
+  class WorldHandle *LoadWorld(const std::string &map_name) const;
 
   /**
    * @brief Starts a server-side recording.
@@ -235,6 +314,19 @@ public:
   /// Configures whether the replayer should ignore the spectator.
   void SetReplayerIgnoreSpectator(bool ignore_spectator) const;
 
+  /**
+   * @brief Lists the maps the server can load.
+   *
+   * @return a heap-allocated `StringListHandle` owned by the caller.
+   */
+  class StringListHandle *GetAvailableMaps() const;
+
+  /// @return the version of the simulator the client is talking to.
+  std::string GetServerVersion() const;
+
+  /// @return the version of the client library itself.
+  std::string GetClientVersion() const;
+
 private:
   std::unique_ptr<carla::client::Client> client_;
 };
@@ -267,6 +359,40 @@ public:
   /// @return a heap-allocated `TransformListHandle` owned by the caller.
   class TransformListHandle *GetSpawnPoints() const;
 
+  /**
+   * @brief Returns the spectator actor.
+   *
+   * The spectator is the camera of the simulator window. It is a
+   * regular actor, registered by the server under the type id
+   * `spectator`, and it can be moved with
+   * `ActorHandle::SetTransform`. The id is assigned by the server, so
+   * it is not always `0`; in CARLA 0.9.16 a fresh town gives it the
+   * first free id.
+   *
+   * @return a heap-allocated `ActorHandle` owned by the caller.
+   */
+  class ActorHandle *GetSpectator() const;
+
+  /**
+   * @brief Returns a single actor by its id.
+   *
+   * @param actor_id the id of the actor.
+   * @return a heap-allocated `ActorHandle` owned by the caller, or
+   *         `nullptr` when the server has no actor with that id.
+   */
+  class ActorHandle *GetActor(uint64_t actor_id) const;
+
+  /**
+   * @brief Returns the debug helper of the world.
+   *
+   * The helper draws shapes and strings in the world of the
+   * simulator. The drawing happens on the server, so it shows up in
+   * the window of the simulator and not in the images of the sensors.
+   *
+   * @return a heap-allocated `DebugHelperHandle` owned by the caller.
+   */
+  class DebugHelperHandle *MakeDebugHelper() const;
+
   /// @return the active simulation settings.
   WorldSettingsValue GetSettings() const;
 
@@ -296,6 +422,31 @@ public:
 
   /// Replaces the current weather with the given parameters.
   void SetWeather(const WeatherParametersValue &weather) const;
+  /**
+   * @brief Returns a random location on the pedestrian navigation
+   *        mesh.
+   *
+   * @return the location, with `found` set to `false` when the
+   *         navigation mesh has no usable point.
+   */
+  RandomLocationValue GetRandomLocationFromNavigation() const;
+
+  /**
+   * @brief Sets how often pedestrians are allowed to cross the road.
+   *
+   * @param percentage probability in `[0, 1]`: `0.0` means no
+   *                    pedestrian crosses the road, `1.0` means
+   *                    every pedestrian crosses when needed.
+   */
+  void SetPedestriansCrossFactor(float percentage) const;
+
+  /**
+   * @brief Seeds the random number generator of the pedestrians
+   *        module.
+   *
+   * @param seed the seed; the same seed produces the same traffic.
+   */
+  void SetPedestriansSeed(uint32_t seed) const;
 
   /**
    * @brief Spawns an actor from a blueprint at a transform.
@@ -315,6 +466,34 @@ public:
    */
   class ActorHandle *TrySpawnActor(const class BlueprintHandle &blueprint,
                                    const TransformValue &transform) const;
+
+  /**
+   * @brief Spawns an actor from a blueprint with `parent` as its
+   *        parent actor.
+   *
+   * Some blueprints only work when the actor is created with a
+   * parent. The walker AI controller (`controller.ai.walker`) is the
+   * canonical example: the server refuses to start a controller that
+   * is not attached to the walker it drives.
+   *
+   * @param parent the parent actor; it is not owned by the caller.
+   * @return a heap-allocated `ActorHandle` owned by the caller.
+   * @throws std::runtime_error if the server rejects the spawn.
+   */
+  class ActorHandle *SpawnActorWithParent(const class BlueprintHandle &blueprint,
+                                          const TransformValue &transform,
+                                          const class ActorHandle &parent) const;
+
+  /**
+   * @brief Same as @ref SpawnActorWithParent, but returns `nullptr`
+   *        instead of throwing when the server refuses the spawn.
+   *
+   * @return a heap-allocated `ActorHandle` owned by the caller,
+   *         or `nullptr` when the server refused the spawn.
+   */
+  class ActorHandle *TrySpawnActorWithParent(const class BlueprintHandle &blueprint,
+                                             const TransformValue &transform,
+                                             const class ActorHandle &parent) const;
 
   /**
    * @brief Spawns an RGB camera sensor attached to `parent`.
@@ -352,8 +531,218 @@ public:
                                       double upper_fov,
                                       double lower_fov) const;
 
+  /**
+   * @brief Spawns a camera of any kind attached to `parent`.
+   *
+   * Every camera of CARLA delivers its frames as a
+   * `carla::sensor::data::Image`: the RGB one, the depth one, the
+   * semantic segmentation one and the instance segmentation one all
+   * share the same BGRA buffer. What changes is the meaning of the
+   * three bytes of the pixel, and that is why the blueprint id
+   * travels with the handle: the Java side decodes the buffer
+   * according to the sensor that produced it.
+   *
+   * @param blueprint_id the id of the blueprint, for example
+   *                     `"sensor.camera.depth"`.
+   * @return a heap-allocated `CameraSensorHandle` owned by the
+   *         caller.
+   */
+  class CameraSensorHandle *SpawnCamera(const class ActorHandle &parent,
+                                        const TransformValue &transform,
+                                        const std::string &blueprint_id,
+                                        int width,
+                                        int height,
+                                        double fov) const;
+
+  /**
+   * @brief Spawns an optical flow camera attached to `parent`.
+   *
+   * The optical flow camera does not deliver an image: it delivers
+   * two floats per pixel, the displacement of the point on the image
+   * plane, in the range `[-2, 2]`.
+   *
+   * @return a heap-allocated `OpticalFlowSensorHandle` owned by the
+   *         caller.
+   */
+  class OpticalFlowSensorHandle *SpawnOpticalFlowCamera(const class ActorHandle &parent,
+                                                        const TransformValue &transform,
+                                                        int width,
+                                                        int height,
+                                                        double fov) const;
+
+  /**
+   * @brief Spawns a DVS camera attached to `parent`.
+   *
+   * The dynamic vision sensor does not deliver frames: it delivers
+   * events, one for every change of brightness of a pixel.
+   *
+   * @return a heap-allocated `DvsSensorHandle` owned by the caller.
+   */
+  class DvsSensorHandle *SpawnDvsCamera(const class ActorHandle &parent,
+                                        const TransformValue &transform,
+                                        int width,
+                                        int height,
+                                        double fov,
+                                        float positive_threshold,
+                                        float negative_threshold) const;
+
+  /**
+   * @brief Spawns a RADAR sensor attached to `parent`.
+   *
+   * @return a heap-allocated `RadarSensorHandle` owned by the caller.
+   */
+  class RadarSensorHandle *SpawnRadar(const class ActorHandle &parent,
+                                      const TransformValue &transform,
+                                      double horizontal_fov,
+                                      double vertical_fov,
+                                      double range,
+                                      int points_per_second) const;
+
+  /**
+   * @brief Spawns a GNSS sensor attached to `parent`.
+   *
+   * @return a heap-allocated `GnssSensorHandle` owned by the caller.
+   */
+  class GnssSensorHandle *SpawnGnss(const class ActorHandle &parent,
+                                    const TransformValue &transform) const;
+
+  /**
+   * @brief Spawns a lane invasion sensor attached to `parent`.
+   *
+   * The sensor has no configurable attribute, and the client itself
+   * computes the crossings: the server actor is only a placeholder.
+   *
+   * @return a heap-allocated `LaneInvasionSensorHandle` owned by the
+   *         caller.
+   */
+  class LaneInvasionSensorHandle *SpawnLaneInvasionSensor(const class ActorHandle &parent,
+                                                          const TransformValue &transform) const;
+
 private:
   std::unique_ptr<carla::client::World> world_;
+};
+
+/**
+ * @brief Owning handle to the debug helper of a world.
+ *
+ * The helper sends the shapes to the server, which draws them in the
+ * world of the simulator: a point, a line, an arrow or a string of
+ * text. The Java wrapper `org.carla.javacpp.api.DebugHelper` holds a
+ * pointer to an instance of this class and calls
+ * `DeleteDebugHelperHandle` to release it.
+ */
+class DebugHelperHandle {
+public:
+  /**
+   * @brief Wraps a debug helper of the client SDK.
+   *
+   * @param helper the helper to own; it keeps the connection to the
+   *               episode of the world it came from.
+   */
+  explicit DebugHelperHandle(carla::client::DebugHelper helper);
+  ~DebugHelperHandle();
+
+  /**
+   * @brief Draws a point in the world.
+   *
+   * @param location         where to draw it, in world coordinates.
+   * @param size             size of the point, in meters.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the point stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the point survives the end of
+   *                         its life time.
+   */
+  void DrawPoint(const LocationValue &location,
+                 float size,
+                 int r,
+                 int g,
+                 int b,
+                 float life_time,
+                 bool persistent_lines);
+
+  /**
+   * @brief Draws a line between two points of the world.
+   *
+   * @param begin            start of the line, in world coordinates.
+   * @param end              end of the line, in world coordinates.
+   * @param thickness        thickness of the line, in meters.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the line stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the line survives the end of
+   *                         its life time.
+   */
+  void DrawLine(const LocationValue &begin,
+                const LocationValue &end,
+                float thickness,
+                int r,
+                int g,
+                int b,
+                float life_time,
+                bool persistent_lines);
+
+  /**
+   * @brief Draws an arrow between two points of the world.
+   *
+   * @param begin            start of the arrow, in world coordinates.
+   * @param end              end of the arrow, in world coordinates.
+   * @param thickness        thickness of the arrow, in meters.
+   * @param arrow_size       size of the head of the arrow, in meters.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the arrow stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the arrow survives the end of
+   *                         its life time.
+   */
+  void DrawArrow(const LocationValue &begin,
+                 const LocationValue &end,
+                 float thickness,
+                 float arrow_size,
+                 int r,
+                 int g,
+                 int b,
+                 float life_time,
+                 bool persistent_lines);
+
+  /**
+   * @brief Draws a string of text in the world.
+   *
+   * @param location         where to center the text, in world
+   *                         coordinates.
+   * @param text             the text to draw.
+   * @param draw_shadow      when `true`, the text casts a shadow.
+   * @param r                red channel, in `[0, 255]`.
+   * @param g                green channel, in `[0, 255]`.
+   * @param b                blue channel, in `[0, 255]`.
+   * @param life_time        how long the text stays, in seconds; a
+   *                         negative value keeps it forever.
+   * @param persistent_lines when `true`, the text survives the end of
+   *                         its life time.
+   */
+  void DrawString(const LocationValue &location,
+                  const std::string &text,
+                  bool draw_shadow,
+                  int r,
+                  int g,
+                  int b,
+                  float life_time,
+                  bool persistent_lines);
+
+  /// Removes every shape drawn on the server.
+  void ClearDebugShape();
+
+  /// Removes every string drawn on the server.
+  void ClearDebugString();
+
+private:
+  std::shared_ptr<carla::client::DebugHelper> helper_;
 };
 
 /**
@@ -393,6 +782,18 @@ public:
    *         caller.
    */
   class WaypointListHandle *GenerateWaypoints(double distance) const;
+
+  /**
+   * @brief Returns the topology of the road network.
+   *
+   * The topology is the list of consecutive waypoint pairs of every
+   * road segment of the map: each pair is the (previous, next)
+   * waypoint of a lane. It is the data a route planner needs to
+   * build its graph with a single round trip.
+   *
+   * @return a heap-allocated `TopologyHandle` owned by the caller.
+   */
+  class TopologyHandle *GetTopology() const;
 
 private:
   carla::SharedPtr<carla::client::Map> map_;
@@ -472,6 +873,44 @@ private:
 };
 
 /**
+ * @brief Owning handle to the topology of a road network.
+ *
+ * The topology is the list of consecutive waypoint pairs of every
+ * road segment of the map. It is the data a route planner needs to
+ * build its graph with a single round trip.
+ */
+class TopologyHandle {
+public:
+  explicit TopologyHandle(
+      std::vector<std::pair<carla::SharedPtr<carla::client::Waypoint>,
+                            carla::SharedPtr<carla::client::Waypoint>>> topology);
+  ~TopologyHandle();
+
+  /// @return the number of waypoint pairs in the topology.
+  size_t Size() const;
+
+  /**
+   * @brief Returns the waypoint that comes before the one at @p index.
+   *
+   * @return a heap-allocated `WaypointHandle` owned by the caller,
+   *         or `nullptr` if the index is out of range.
+   */
+  class WaypointHandle *GetPrevious(size_t index) const;
+
+  /**
+   * @brief Returns the waypoint that comes after the one at @p index.
+   *
+   * @return a heap-allocated `WaypointHandle` owned by the caller,
+   *         or `nullptr` if the index is out of range.
+   */
+  class WaypointHandle *GetNext(size_t index) const;
+
+private:
+  std::vector<std::pair<carla::SharedPtr<carla::client::Waypoint>,
+                        carla::SharedPtr<carla::client::Waypoint>>> topology_;
+};
+
+/**
  * @brief Owning handle to a `carla::client::ActorBlueprint`.
  */
 class BlueprintHandle {
@@ -529,21 +968,31 @@ private:
 };
 
 /**
- * @brief Owning handle to a list of blueprint handles.
+ * @brief Owning handle to a list of blueprints.
+ *
+ * The list owns a copy of every blueprint, and every call to `Get()`
+ * hands out its own `BlueprintHandle`: the caller owns that handle and
+ * must delete it exactly once, with `DeleteBlueprintHandle`. The list
+ * itself never shares a handle with the caller.
  */
 class BlueprintListHandle {
 public:
-  explicit BlueprintListHandle(std::vector<BlueprintHandle *> blueprints);
+  explicit BlueprintListHandle(std::vector<carla::client::ActorBlueprint> blueprints);
   ~BlueprintListHandle();
 
   /// @return the number of blueprints in the list.
   size_t Size() const;
 
-  /// @return a borrowed reference to the blueprint at @p index.
+  /**
+   * @brief Returns a handle to the blueprint at @p index.
+   *
+   * @return a heap-allocated `BlueprintHandle` owned by the caller.
+   * @throws std::out_of_range if @p index is out of range.
+   */
   BlueprintHandle *Get(size_t index) const;
 
 private:
-  std::vector<BlueprintHandle *> blueprints_;
+  std::vector<carla::client::ActorBlueprint> blueprints_;
 };
 
 /**
@@ -560,6 +1009,53 @@ public:
   std::string GetTypeId() const;
   /// @return the actor's current world transform.
   TransformValue GetTransform() const;
+
+  /**
+   * @brief Returns the parent of the actor.
+   *
+   * The parent is the actor passed at spawn time, the one the server
+   * reports as the parent in the actor description.
+   *
+   * @return a heap-allocated `ActorHandle` owned by the caller, or
+   *         `nullptr` when the actor has no parent.
+   */
+  class ActorHandle *GetParent() const;
+
+  /**
+   * @brief Moves the actor to the given world transform.
+   *
+   * @param transform the new location and orientation.
+   */
+  void SetTransform(const TransformValue &transform);
+
+  /**
+   * @brief Moves the actor to the given world location.
+   *
+   * @param location the new location; the orientation is kept.
+   */
+  void SetLocation(const LocationValue &location);
+
+  /// @return the current velocity of the actor, in m/s.
+  Vector3DValue GetVelocity() const;
+  /// @return the current angular velocity of the actor, in rad/s.
+  Vector3DValue GetAngularVelocity() const;
+  /// @return the current acceleration of the actor, in m/s^2.
+  Vector3DValue GetAcceleration() const;
+
+  /**
+   * @brief Enables or disables the physics simulation of the actor.
+   *
+   * @param enabled when `true`, the physics engine moves the actor.
+   */
+  void SetSimulatePhysics(bool enabled);
+
+  /// @return whether the actor is alive on the server.
+  bool IsAlive() const;
+  /// @return whether the actor is dormant, that is, not being simulated.
+  bool IsDormant() const;
+  /// @return whether the actor is active, that is, being simulated.
+  bool IsActive() const;
+
   /// @return `true` if the server confirmed the destruction.
   bool Destroy() const;
   /// Toggles autopilot, talking to the traffic manager on @p traffic_manager_port.
@@ -570,6 +1066,64 @@ public:
                            float brake,
                            bool hand_brake,
                            bool reverse);
+
+  /**
+   * @brief Applies a walker control command.
+   *
+   * @param direction_x direction of the walk, in the x axis.
+   * @param direction_y direction of the walk, in the y axis.
+   * @param direction_z direction of the walk, in the z axis.
+   * @param speed      walking speed, in m/s.
+   * @param jump       whether the walker jumps.
+   * @throws std::runtime_error if the actor is not a CARLA walker.
+   */
+  void ApplyWalkerControl(float direction_x,
+                          float direction_y,
+                          float direction_z,
+                          float speed,
+                          bool jump);
+
+  /// @return the x component of the last walker control direction.
+  float GetWalkerControlDirectionX() const;
+  /// @return the y component of the last walker control direction.
+  float GetWalkerControlDirectionY() const;
+  /// @return the z component of the last walker control direction.
+  float GetWalkerControlDirectionZ() const;
+  /// @return the speed of the last walker control command.
+  float GetWalkerControlSpeed() const;
+  /// @return whether the last walker control command was a jump.
+  bool GetWalkerControlJump() const;
+
+  /**
+   * @brief Starts the AI controller of a walker.
+   *
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void StartWalkerController();
+
+  /**
+   * @brief Stops the AI controller of a walker.
+   *
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void StopWalkerController();
+
+  /**
+   * @brief Sends the AI controller of a walker to a location.
+   *
+   * @param destination the world location to walk to.
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void GoToLocationWalkerController(const LocationValue &destination);
+
+  /**
+   * @brief Sets the maximum walking speed of the AI controller.
+   *
+   * @param max_speed the speed limit, in m/s.
+   * @throws std::runtime_error if the actor is not a walker controller.
+   */
+  void SetWalkerControllerMaxSpeed(float max_speed);
+
   /// @return a const reference to the underlying CARLA actor.
   const carla::SharedPtr<carla::client::Actor> &Get() const;
 
@@ -592,6 +1146,26 @@ public:
 
 private:
   std::vector<TransformValue> transforms_;
+};
+
+/**
+ * @brief Owning handle to a list of strings.
+ *
+ * It carries the names of the maps the server can load, among other
+ * things.
+ */
+class StringListHandle {
+public:
+  explicit StringListHandle(std::vector<std::string> values);
+  ~StringListHandle();
+
+  /// @return the number of strings in the list.
+  size_t Size() const;
+  /// @return the string at the given index, empty when out of range.
+  std::string Get(size_t index) const;
+
+private:
+  std::vector<std::string> values_;
 };
 
 /**
@@ -659,6 +1233,16 @@ public:
   uint32_t GetId() const;
   /// @return `true` if the server confirmed the destruction.
   bool Destroy() const;
+  /**
+   * @brief Returns the id of the blueprint of the sensor.
+   *
+   * The id tells the Java side how to read the pixels: the frames of
+   * the depth camera carry a distance, the ones of the semantic
+   * segmentation camera carry a tag, and so on.
+   *
+   * @return the blueprint id, for example `"sensor.camera.depth"`.
+   */
+  std::string GetBlueprintId() const;
 
 private:
   struct FrameData {
@@ -850,6 +1434,424 @@ private:
 };
 
 /**
+ * @brief Owning handle to a single optical flow frame.
+ *
+ * The buffer holds two floats per pixel, in the order `(x, y)`: the
+ * displacement of the point on the image plane, in the range
+ * `[-2, 2]`.
+ */
+class OpticalFlowImageHandle {
+public:
+  /**
+   * @brief Wraps a frame of the optical flow camera.
+   *
+   * @param frame     simulation frame id.
+   * @param timestamp simulation timestamp, in seconds.
+   * @param width     image width, in pixels.
+   * @param height    image height, in pixels.
+   * @param flow      tightly packed buffer of length
+   *                 `2 * width * height`, in `(x, y)` order.
+   */
+  OpticalFlowImageHandle(size_t frame,
+                         double timestamp,
+                         uint32_t width,
+                         uint32_t height,
+                         std::vector<float> flow);
+  ~OpticalFlowImageHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  uint32_t GetWidth() const;
+  uint32_t GetHeight() const;
+
+  /// @return the number of pixels of the frame.
+  size_t PixelCount() const;
+  /// @return the size of the underlying buffer in floats.
+  size_t Size() const;
+  /// @return a pointer to the first float of the buffer.
+  const float *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  uint32_t width_;
+  uint32_t height_;
+  std::vector<float> flow_;
+};
+
+/**
+ * @brief Owning handle to a CARLA optical flow camera.
+ */
+class OpticalFlowSensorHandle {
+public:
+  explicit OpticalFlowSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~OpticalFlowSensorHandle();
+
+  /**
+   * @brief Waits for the next frame and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `OpticalFlowImageHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  OpticalFlowImageHandle *PollImage(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct FrameData {
+    size_t frame;
+    double timestamp;
+    uint32_t width;
+    uint32_t height;
+    std::vector<float> flow;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_frame_ = false;
+  FrameData latest_frame_{};
+};
+
+/**
+ * @brief Owning handle to a batch of DVS events.
+ *
+ * The buffer holds four doubles per event: `x`, `y`, the timestamp
+ * in nanoseconds and the polarity, `1` for a positive event and
+ * `-1` for a negative one.
+ */
+class DvsEventArrayHandle {
+public:
+  /**
+   * @brief Wraps a batch of events of the DVS camera.
+   *
+   * @param frame     simulation frame id.
+   * @param timestamp simulation timestamp, in seconds.
+   * @param width     image width, in pixels.
+   * @param height    image height, in pixels.
+   * @param events    tightly packed buffer of length
+   *                 `4 * event_count`, in `(x, y, t, polarity)` order.
+   */
+  DvsEventArrayHandle(size_t frame,
+                       double timestamp,
+                       uint32_t width,
+                       uint32_t height,
+                       std::vector<double> events);
+  ~DvsEventArrayHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  uint32_t GetWidth() const;
+  uint32_t GetHeight() const;
+
+  /// @return the number of events in the batch.
+  size_t EventCount() const;
+  /// @return the size of the underlying buffer in doubles.
+  size_t Size() const;
+  /// @return a pointer to the first double of the buffer.
+  const double *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  uint32_t width_;
+  uint32_t height_;
+  std::vector<double> events_;
+};
+
+/**
+ * @brief Owning handle to a CARLA DVS camera.
+ */
+class DvsSensorHandle {
+public:
+  explicit DvsSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~DvsSensorHandle();
+
+  /**
+   * @brief Waits for the next batch of events and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `DvsEventArrayHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  DvsEventArrayHandle *PollEvents(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct EventData {
+    size_t frame;
+    double timestamp;
+    uint32_t width;
+    uint32_t height;
+    std::vector<double> events;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_events_ = false;
+  EventData latest_events_{};
+};
+
+/**
+ * @brief Owning handle to a single RADAR measurement.
+ *
+ * The buffer holds four floats per detection, in the order
+ * `(velocity, azimuth, altitude, depth)`.
+ */
+class RadarMeasurementHandle {
+public:
+  /**
+   * @brief Wraps a measurement of the RADAR sensor.
+   *
+   * @param frame      simulation frame id.
+   * @param timestamp  simulation timestamp, in seconds.
+   * @param detections tightly packed buffer of length
+   *                  `4 * detection_count`, in
+   *                  `(velocity, azimuth, altitude, depth)` order.
+   */
+  RadarMeasurementHandle(size_t frame,
+                          double timestamp,
+                          std::vector<float> detections);
+  ~RadarMeasurementHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+
+  /// @return the number of detections of the measurement.
+  size_t DetectionCount() const;
+  /// @return the size of the underlying buffer in floats.
+  size_t Size() const;
+  /// @return a pointer to the first float of the buffer.
+  const float *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  std::vector<float> detections_;
+};
+
+/**
+ * @brief Owning handle to a CARLA RADAR sensor.
+ */
+class RadarSensorHandle {
+public:
+  explicit RadarSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~RadarSensorHandle();
+
+  /**
+   * @brief Waits for the next measurement and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `RadarMeasurementHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  RadarMeasurementHandle *PollMeasurement(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct MeasurementData {
+    size_t frame;
+    double timestamp;
+    std::vector<float> detections;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_measurement_ = false;
+  MeasurementData latest_measurement_{};
+};
+
+/**
+ * @brief Owning handle to a single GNSS measurement.
+ */
+class GnssMeasurementHandle {
+public:
+  /**
+   * @brief Wraps a measurement of the GNSS sensor.
+   *
+   * @param frame      simulation frame id.
+   * @param timestamp  simulation timestamp, in seconds.
+   * @param latitude   latitude, in degrees.
+   * @param longitude  longitude, in degrees.
+   * @param altitude   altitude above the sea level, in meters.
+   */
+  GnssMeasurementHandle(size_t frame,
+                        double timestamp,
+                        double latitude,
+                        double longitude,
+                        double altitude);
+  ~GnssMeasurementHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  double GetLatitude() const;
+  double GetLongitude() const;
+  double GetAltitude() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  double latitude_;
+  double longitude_;
+  double altitude_;
+};
+
+/**
+ * @brief Owning handle to a CARLA GNSS sensor.
+ */
+class GnssSensorHandle {
+public:
+  explicit GnssSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~GnssSensorHandle();
+
+  /**
+   * @brief Waits for the next measurement and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `GnssMeasurementHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  GnssMeasurementHandle *PollMeasurement(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+
+private:
+  struct MeasurementData {
+    size_t frame;
+    double timestamp;
+    double latitude;
+    double longitude;
+    double altitude;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_measurement_ = false;
+  MeasurementData latest_measurement_{};
+};
+
+/**
+ * @brief Owning handle to a single lane invasion event.
+ */
+class LaneInvasionEventHandle {
+public:
+  /**
+   * @brief Wraps a lane invasion event.
+   *
+   * @param frame     simulation frame id.
+   * @param timestamp simulation timestamp, in seconds.
+   * @param actor_id  id of the actor that crossed the line.
+   * @param markings  the lane markings that were crossed.
+   */
+  LaneInvasionEventHandle(size_t frame,
+                           double timestamp,
+                           uint32_t actor_id,
+                           std::vector<double> markings);
+  ~LaneInvasionEventHandle();
+
+  size_t GetFrame() const;
+  double GetTimestamp() const;
+  uint32_t GetActorId() const;
+
+  /// @return the number of crossed lane markings.
+  size_t MarkingCount() const;
+  /// @return the size of the underlying buffer in doubles.
+  size_t Size() const;
+  /// @return a pointer to the first double of the buffer.
+  ///
+  /// The buffer holds four doubles per marking, in the order
+  /// `(type, color, lane change, width)`.
+  const double *Data() const;
+
+private:
+  size_t frame_;
+  double timestamp_;
+  uint32_t actor_id_;
+  std::vector<double> markings_;
+};
+
+/**
+ * @brief Owning handle to a CARLA lane invasion sensor.
+ */
+class LaneInvasionSensorHandle {
+public:
+  explicit LaneInvasionSensorHandle(carla::SharedPtr<carla::client::Actor> actor);
+  ~LaneInvasionSensorHandle();
+
+  /**
+   * @brief Waits for the next event and returns it.
+   *
+   * @param timeout_millis maximum time to wait, in milliseconds.
+   * @return a heap-allocated `LaneInvasionEventHandle` owned by the
+   *         caller, or `nullptr` if the timeout elapsed.
+   */
+  LaneInvasionEventHandle *PollEvent(long long timeout_millis);
+
+  /// @return the unique sensor id assigned by the server.
+  uint32_t GetId() const;
+  /// @return `true` if the server confirmed the destruction.
+  bool Destroy() const;
+  /**
+   * @brief Returns how many times the callback of the client fired.
+   *
+   * The lane invasion sensor is computed by the client, not by the
+   * server: the actor of the server is a placeholder. This counter
+   * says how many times the client called back with a new frame, and
+   * it tells a sensor that does not work from a sensor that simply
+   * did not see a crossing.
+   *
+   * @return the number of callbacks.
+   */
+  uint64_t GetCallbackCount() const;
+
+  /**
+   * @brief Returns how many lane markings were crossed so far.
+   *
+   * @return the number of markings of every event of the sensor.
+   */
+  uint64_t GetCrossedMarkingCount() const;
+
+private:
+  struct EventData {
+    size_t frame;
+    double timestamp;
+    uint32_t actor_id;
+    std::vector<double> markings;
+  };
+
+  carla::SharedPtr<carla::client::Actor> actor_;
+  carla::SharedPtr<carla::client::Sensor> sensor_;
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool has_event_ = false;
+  EventData latest_event_{};
+  std::atomic<uint64_t> callback_count_{0u};
+  std::atomic<uint64_t> crossed_markings_{0u};
+};
+
+/**
  * @brief Owning handle to a list of actors.
  */
 class ActorListHandle {
@@ -874,21 +1876,36 @@ private:
 /// @{
 void DeleteClientHandle(ClientHandle *handle);
 void DeleteWorldHandle(WorldHandle *handle);
+
+/// @brief Releases a debug helper handle.
+void DeleteDebugHelperHandle(DebugHelperHandle *handle);
 void DeleteMapHandle(MapHandle *handle);
 void DeleteWaypointHandle(WaypointHandle *handle);
 void DeleteWaypointListHandle(WaypointListHandle *handle);
+void DeleteTopologyHandle(TopologyHandle *handle);
 void DeleteBlueprintLibraryHandle(BlueprintLibraryHandle *handle);
 void DeleteBlueprintListHandle(BlueprintListHandle *handle);
 void DeleteBlueprintHandle(BlueprintHandle *handle);
 void DeleteActorHandle(ActorHandle *handle);
 void DeleteActorListHandle(ActorListHandle *handle);
 void DeleteTransformListHandle(TransformListHandle *handle);
+void DeleteStringListHandle(StringListHandle *handle);
 void DeleteCameraSensorHandle(CameraSensorHandle *handle);
 void DeleteCameraImageHandle(CameraImageHandle *handle);
 void DeleteCollisionSensorHandle(CollisionSensorHandle *handle);
 void DeleteCollisionEventHandle(CollisionEventHandle *handle);
 void DeleteLidarSensorHandle(LidarSensorHandle *handle);
 void DeleteLidarMeasurementHandle(LidarMeasurementHandle *handle);
+void DeleteOpticalFlowSensorHandle(OpticalFlowSensorHandle *handle);
+void DeleteOpticalFlowImageHandle(OpticalFlowImageHandle *handle);
+void DeleteDvsSensorHandle(DvsSensorHandle *handle);
+void DeleteDvsEventArrayHandle(DvsEventArrayHandle *handle);
+void DeleteRadarSensorHandle(RadarSensorHandle *handle);
+void DeleteRadarMeasurementHandle(RadarMeasurementHandle *handle);
+void DeleteGnssSensorHandle(GnssSensorHandle *handle);
+void DeleteGnssMeasurementHandle(GnssMeasurementHandle *handle);
+void DeleteLaneInvasionSensorHandle(LaneInvasionSensorHandle *handle);
+void DeleteLaneInvasionEventHandle(LaneInvasionEventHandle *handle);
 /// @}
 
 } // namespace carlajava

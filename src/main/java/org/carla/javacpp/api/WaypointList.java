@@ -9,7 +9,7 @@ import org.carla.javacpp.binding.CarlaNative;
  *
  * <p>The list is backed by a native handle obtained from a single
  * RPC call (for example, {@link Waypoint#next(double)} or
- * {@link Map#generateWaypoints(double)}). The {@link Waypoint}
+ * {@link MapTopology#generateWaypoints(double)}). The {@link Waypoint}
  * objects returned by {@link #get(int)} are independent wrappers;
  * closing the list does not invalidate them.</p>
  *
@@ -19,7 +19,7 @@ import org.carla.javacpp.binding.CarlaNative;
  */
 public final class WaypointList extends AbstractList<Waypoint> implements AutoCloseable {
 
-    private final CarlaNative.WaypointListHandle handle;
+    private CarlaNative.WaypointListHandle handle;
 
     WaypointList(CarlaNative.WaypointListHandle handle) {
         if (handle == null || handle.isNull()) {
@@ -58,6 +58,10 @@ public final class WaypointList extends AbstractList<Waypoint> implements AutoCl
      */
     @Override
     public void close() {
-        CarlaNative.DeleteWaypointListHandle(handle);
+        if (handle != null) {
+            handle.deallocate(false);                     // disarm the JavaCPP deallocator, do not free
+            CarlaNative.DeleteWaypointListHandle(handle); // performs the single C++ delete
+            handle = null;
+        }
     }
 }

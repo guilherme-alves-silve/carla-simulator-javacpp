@@ -1,0 +1,81 @@
+// Notebook 01 - what the Java kernel sees of CARLA
+// The imports of the notebook. They stay in effect for every cell that
+// follows, so the cells below can use the short names.
+import java.time.Duration;
+
+import org.carla.javacpp.agents.navigation.GlobalRoutePlanner;
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.MapTopology;
+import org.carla.javacpp.api.World;
+%%%
+#MD # Notebook 01 — what the Java kernel sees of CARLA
+
+Goal: confirm, **inside Jupyter (Java kernel)**, that the Java CARLA library is on the classpath and that the server can be reached.
+%%%
+System.out.println("IJava alive -> java " + System.getProperty("java.version"));
+System.out.println("CLASSPATH entries = " + System.getProperty("java.class.path").split(";").length);
+%%%
+// Is the Java CARLA library on the classpath?
+System.out.println("api.Client      -> " + Class.forName("org.carla.javacpp.api.Client"));
+System.out.println("api.World       -> " + Class.forName("org.carla.javacpp.api.World"));
+System.out.println("navigation.GRP  -> " + Class.forName("org.carla.javacpp.agents.navigation.GlobalRoutePlanner"));
+// The RL environment of java-rl-dqn-to-rainbow is optional: it is not part
+// of this library, so its absence is not an error. It can also be on the
+// classpath and still fail to load, when its own dependencies (SLF4J, DJL)
+// are missing: a class that cannot be initialized is as good as absent here.
+try {
+  System.out.println("project env     -> " + Class.forName("br.com.guialves.rflr.execs.carla.CarlaEnv"));
+} catch (ClassNotFoundException missing) {
+  System.out.println("project env     -> (not on the classpath)");
+} catch (Throwable unusable) {
+  System.out.println("project env     -> (on the classpath, but it does not load: " + unusable + ")");
+}
+%%%
+// Is the native jar (jniCarlaNative.dll) on the classpath and extractable?
+System.out.println("CarlaNative     -> " + Class.forName("org.carla.javacpp.binding.CarlaNative"));
+System.out.println("resource DLL    -> " + ClassLoader.getSystemResource("org/carla/javacpp/binding/windows-x86_64/jniCarlaNative.dll"));
+%%%
+// Connect to the running CARLA (localhost:2000). The Client constructor is (host, port).
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
+var world = client.getWorld();
+// RECOVERY: a previous run may have left the world in synchronous mode -
+// a kernel that was interrupted or killed never runs its shutdown hook. In
+// synchronous mode the server only advances the simulation when a client
+// ticks it, so the simulator freezes. The fixed delta goes to null with
+// the mode: the server then applies the change without waiting for a
+// frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("world mode: synchronous=" + world.getSettings().synchronousMode());
+System.out.println("world   = " + world.getMapName());
+System.out.println("vehicle blueprints = " + world.getBlueprintLibrary().filter("vehicle.*").size());
+System.out.println("walker blueprints  = " + world.getBlueprintLibrary().filter("walker.pedestrian.*").size());
+System.out.println("spawn points       = " + world.getSpawnPoints().size());
+%%%
+// The methods the library adds on top of the upstream C++ client
+System.out.println("Client.loadWorld           -> " + Client.class.getMethod("loadWorld", String.class));
+System.out.println("MapTopology.getTopology     -> " + MapTopology.class.getMethod("getTopology"));
+System.out.println("World.getRandomLocation...  -> " + World.class.getMethod("getRandomLocationFromNavigation"));
+System.out.println("World.getSpectator          -> " + World.class.getMethod("getSpectator"));
+System.out.println("World.spawnWalker           -> " + World.class.getMethod("spawnWalker", org.carla.javacpp.api.Blueprint.class, org.carla.javacpp.api.Transform.class));
+System.out.println("Walker.applyControl         -> " + org.carla.javacpp.api.Walker.class.getMethod("applyControl", org.carla.javacpp.api.WalkerControl.class));
+%%%
+// loadWorld: the gap covered in this session (it only existed in Python)
+client.loadWorld("Town02_Opt");
+world = client.getWorld();
+System.out.println("after loadWorld -> map = " + world.getMapName());
+System.out.println("spawn points    -> " + world.getSpawnPoints().size());
+%%%
+// World settings: WorldSettings is an immutable record (builder)
+var settings = world.getSettings();
+System.out.println("sync = " + settings.synchronousMode() + " | fixed_delta = " + settings.fixedDeltaSeconds());
+world.applySettings(settings.synchronousMode(true).fixedDeltaSeconds(0.05));
+System.out.println("after apply -> sync = " + world.getSettings().synchronousMode() + " | fixed = " + world.getSettings().fixedDeltaSeconds());
+// CAREFUL: a world left in the synchronous mode freezes the simulator. The
+// server only advances the simulation when a client ticks it, so the view
+// of the simulator stops moving - and it stays frozen (or black) when no
+// client ticks at all. The asynchronous mode is restored right away, and
+// the fixed delta goes to null with it: the server then applies the
+// change without waiting for a frame.
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+System.out.println("after restore -> sync = " + world.getSettings().synchronousMode());

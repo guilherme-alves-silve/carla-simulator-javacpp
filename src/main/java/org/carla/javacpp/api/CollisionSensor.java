@@ -11,17 +11,20 @@ import org.carla.javacpp.binding.CarlaNative;
  * {@link #listen(CollisionEventListener)} that is invoked from a
  * dedicated daemon thread.</p>
  *
- * <p>The class is {@link AutoCloseable}; closing the sensor stops
- * the listener thread, destroys the underlying server-side sensor,
- * and releases the native handle.</p>
+ * <p>The class is {@link AutoCloseable}; closing the sensor destroys
+ * it on the server, stops the listener thread and releases the native
+ * handle. A sensor that goes out of scope does not stay behind as a
+ * ghost.</p>
  *
  * @see CollisionEvent
  * @see CollisionEventListener
  */
-public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSensorHandle> {
+public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSensorHandle> implements IDestroyer {
 
+    private volatile boolean destroyed;
     private volatile boolean listening;
     private Thread listenerThread;
+    private static final long LISTENER_JOIN_TIMEOUT_MILLIS = 2_000L;
 
     CollisionSensor(CarlaNative.CollisionSensorHandle handle) {
         super(handle);
@@ -68,7 +71,8 @@ public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSen
                 event.GetNormalImpulseY(),
                 event.GetNormalImpulseZ());
         } finally {
-            CarlaNative.DeleteCollisionEventHandle(event);
+            event.deallocate(false);                       // disarm the JavaCPP deallocator, do not free
+            CarlaNative.DeleteCollisionEventHandle(event); // performs the single C++ delete
         }
     }
 
@@ -106,25 +110,98 @@ public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSen
      *
      * <p>This method is idempotent: calling it when no listener is
      * running is a no-op.</p>
+     *
+     * <p>The method waits for the thread to leave the native poll before
+     * it returns. The thread is blocked inside the native poll, and an
+     * interrupt does not wake a thread that waits in native code: the
+     * native wait has a timeout, so the thread leaves the poll on its
+     * own, but only after the wait. The join is what makes it safe to
+     * free the native handle right after — a thread still polling a
+     * freed handle is a use after free, and it takes the whole JVM
+     * down.</p>
      */
-    public synchronized void stop() {
-        listening = false;
-        if (listenerThread != null) {
-            listenerThread.interrupt();
+    public void stop() {
+        Thread thread;
+        synchronized (this) {
+            listening = false;
+            thread = listenerThread;
             listenerThread = null;
+        }
+        if (thread != null) {
+            thread.interrupt();
+            joinListener(thread);
+        }
+    }
+
+    /**
+     * Waits for the listener thread to leave the native poll.
+     *
+     * @param thread the listener thread to wait for.
+     */
+    private void joinListener(Thread thread) {
+        if (thread == Thread.currentThread()) {
+            // the callback closed its own sensor: it cannot wait for itself
+            return;
+        }
+        try {
+            thread.join(LISTENER_JOIN_TIMEOUT_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
     /**
      * Destroys the sensor on the server side.
      *
+     * <p><b>A sensor is destroyed once.</b> Calling this method on a
+     * sensor that was already destroyed raises {@link CarlaException}:
+     * there is nothing left to destroy, and the caller has to know
+     * that the second attempt did not happen.</p>
+     *
      * @return {@code true} if the server confirmed the destruction,
      *         {@code false} if the sensor was already invalid.
-     * @throws CarlaException if the sensor is already closed on the
-     *                        Java side.
+     * @throws CarlaException if the sensor was already destroyed, or
+     *                        if it is already closed on the Java side.
      */
-    public boolean destroy() {
-        return handle().Destroy();
+    public synchronized boolean destroy() {
+        if (destroyed) {
+            throw new CarlaException("CollisionSensor was already destroyed");
+        }
+        boolean confirmed = handle().Destroy();
+        if (confirmed) {
+            destroyed = true;
+        }
+        return confirmed;
+    }
+
+    /**
+     * Tells whether the sensor was already destroyed on the server.
+     *
+     * @return {@code true} after a destruction the server confirmed.
+     */
+    public boolean isDestroyed() {
+        return destroyed;
+    }
+
+    /**
+     * Destroys the sensor on the server and releases the native
+     * handle.
+     *
+     * <p>This is what the try-with-resources block and the
+     * {@code @Cleanup} of JavaCPP call: a sensor that goes out of
+     * scope leaves the simulation. The destruction is skipped when the
+     * sensor was already destroyed, and the handle is released either
+     * way.</p>
+     */
+    @Override
+    public void close() {
+        try {
+            if (!destroyed) {
+                destroy();
+            }
+        } finally {
+            super.close();
+        }
     }
 
     /**
@@ -138,11 +215,12 @@ public final class CollisionSensor extends NativeHandle<CarlaNative.CollisionSen
     @Override
     protected void release(CarlaNative.CollisionSensorHandle handle) {
         stop();
-        CarlaNative.DeleteCollisionSensorHandle(handle);
+        handle.deallocate(false);                        // disarm the JavaCPP deallocator, do not free
+        CarlaNative.DeleteCollisionSensorHandle(handle); // performs the single C++ delete
     }
 
     private void runListener(CollisionEventListener listener) {
-        while (listening && !isClosed()) {
+        while (listening && isOpen()) {
             var event = pollEvent(250);
             if (event != null) {
                 listener.onCollision(event);
