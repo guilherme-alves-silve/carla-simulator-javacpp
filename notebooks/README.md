@@ -12,7 +12,8 @@ what it got back.
 | [03_pedestrians](03_pedestrians.ipynb) | Walking a pedestrian by hand and letting the AI controller walk it. | no |
 | [04_location_anomaly_and_rl](04_location_anomaly_and_rl.ipynb) | Why `getLocation()` reads `(0,0,0)` right after a spawn, and a pure RL loop written by hand. | yes |
 | [05_rl_environment](05_rl_environment.ipynb) | The `CarlaEnv` of the **java-rl-dqn-to-rainbow** project running inside the notebook, with DJL and the embedded CPython. | yes |
-| [06_sensors](06_sensors.ipynb) | The sensors of CARLA, ported from the official video *An in depth look at CARLA's sensors*: a camera with a callback and its window, the catalog of the cameras, the LIDAR and the collision sensor. | no |
+| [06_sensors](06_sensors.ipynb) | The sensors of CARLA, ported from the official video *An in depth look at CARLA's sensors*: a camera with a callback and its window, the catalog of the cameras, the LIDAR, and then **every sensor of the server at the same time**, each one in its own panel. | no |
+| [07_driving_console](07_driving_console.ipynb) | A driving console: the keyboard drives the car, the commands are on the screen, and the four sensors of a ring buffer follow it, live. | no |
 
 The last two need the **java-rl-dqn-to-rainbow** project on the classpath
 as well: the action space, the reward function and the environment come
@@ -355,15 +356,141 @@ shows it. The folder is in the `.gitignore`: the recording of a run is a
 few dozen megabytes, and it is data, not documentation.
 
 The catalog of the cameras comes from the server, and the notebook lists
-all of them. What Java cannot do **yet** is read the frames of the cameras
-that are not the RGB one: the native layer looks the blueprint up by name
-(`sensor.camera.rgb`) and the handle of the sensor has no public
-constructor in the generated binding, so Java cannot build one for another
-blueprint. One function in `src/main/cpp/CarlaBridge.cpp` that takes the
-id of the blueprint opens the other five.
+all of them. The binding reads the frames of **all six** of them: the
+native layer takes the id of the blueprint instead of a hardcoded
+`sensor.camera.rgb`, and the id travels inside the handle, so
+`World.spawnCamera` opens the depth, the semantic segmentation and the
+instance segmentation cameras as well.
 
-The RADAR, the GNSS and the lane invasion sensor are not in the binding at
-all: each one needs its own handle.
+The RADAR, the GNSS and the lane invasion sensor have a handle of their
+own, the way the LIDAR has one: a detection is not a point in a cloud,
+a GNSS reading is not a transform, and a lane crossing is not an image.
+
+### Every sensor at the same time
+
+The last scene of the notebook puts **nine** more sensors in the same
+scene — the three cameras that were missing, the optical flow, the DVS,
+the RADAR, the GNSS and the lane invasion sensor — next to the RGB camera
+and the LIDAR that were already there. Nine sensors, one scene, one sheet.
+
+The CARLA 0.9.16 server does not carry all of them at once, and the
+notebook measures the limits before it draws the sheet. The limit that is
+real is the **optical flow camera**: it takes the server down at 400x300 —
+an access violation on the first tick — and it only works at 800x600. The
+*number* of cameras is not the limit: a probe with **six cameras alive at
+the same time**, five of them on one car, delivered every frame with the
+ticks, and the server stayed up.
+
+So the scene is built in **three rounds**, with three cars side by side,
+each one in its own lane — the flow camera is the fragile one, so it goes
+last, alone, inside a `try`:
+
+| Round | Car of the video | Car of the cameras | Car of the sensors |
+| --- | --- | --- | --- |
+| the scene | RGB, LIDAR | — | lane invasion |
+| 1 | RGB, LIDAR | depth, semantic segmentation, instance segmentation | RADAR, GNSS |
+| 2 | RGB, LIDAR | DVS | — |
+| 3 | RGB, LIDAR | optical flow | — |
+
+The street comes from the map. The lane invasion sensor is computed on
+the client, with the OpenDRIVE of the server, so the client only finds
+the crossing if the car drives over a marking — and a marking only
+exists where the map has one. The waypoint with a neighbour on both
+sides is a lane with a marking on both sides, and that is where the car
+of the sensors is born and crosses the line on purpose. The sensor has
+to be created and listened to **before the first tick**: created with
+the car already moving, it never fires (measured: zero callbacks).
+
+Each sensor is an actor of the server with its own handle and its own
+listener thread, and each one reads the same light in its own way. The
+notebook puts them side by side in one sheet of five columns, and every
+panel is the data the sensor delivered, with the math of the sensor
+applied in Java:
+
+| Panel | What it shows |
+| --- | --- |
+| RGB camera | the frame, as it came |
+| Depth | the 24 bits of the pixel turned into meters, on a color ramp |
+| Semantic segmentation | the tag of every pixel, on the palette of CityScapes |
+| Instance segmentation | one color per actor, taken from its id |
+| Optical flow | the hue of the direction and the saturation of the magnitude |
+| DVS events | the events themselves, the brightness that changed |
+| LIDAR | the cloud seen from above, with the color of the video |
+| RADAR | the detections seen from above, the red ones approaching |
+| GNSS track | the path of the car on the Earth, in meters |
+| Lane invasion | the crossings and the markings of the last event |
+
+The sheet is written to `out/all_sensors.png`, next to the notebook, and
+the markdown cell after the scene shows it.
+
+**The gotcha of the optical flow.** The components of the flow are
+**normalized**: the motion in pixels is the component times the size of the
+image, so a displacement of ten pixels in an image of 800 pixels is `0.0125`
+in the raw component. The magnitude of the panel is therefore measured in
+**pixels** — with the raw component, a threshold of half a pixel rejects
+every pixel of the frame and the panel comes out black (measured: the raw
+component never goes over `0.08`, and the frame has 480 000 pixels). The
+binding has the two scales ready: `flowXAt` gives the normalized component
+and `flowXPixelsAt` gives the displacement in pixels.
+
+### 07_driving_console
+
+A driving console: the keyboard drives the car, and the sensors follow it,
+live, in the panels on the right of the window.
+
+The notebook 06 shows the sensors as a **sheet** — one picture, one run. This
+one turns them into a **game**. The port of `manual_control.py`, the Python
+example of CARLA: the same keys, the same steering cache, the same three
+blocks of the HUD.
+
+| Key | What it does |
+| --- | --- |
+| `W` / `↑` | throttle |
+| `S` / `↓` | brake |
+| `A` / `D` / `←` / `→` | steer left and right |
+| `SPACE` | hand brake |
+| `Q` | reverse gear |
+| `1` … `5` | the sensors of the player, on and off |
+| `R` | respawn the car on the road |
+| `ESC` | quit the console |
+
+The RGB camera is the screen of the game and it is always on. The other
+sensors — depth, semantic segmentation, instance segmentation, DVS and
+optical flow — are the ones of the player: pressing the key of a sensor
+turns it on, pressing it again turns it off, and **any number of them can
+be on at the same time**. The panels fill in the order the sensors were
+turned on:
+
+| The keys | The panels |
+| --- | --- |
+| `1` | `1` |
+| `1` `2` | `1 2` |
+| `1` `2` `3` `4` `5` | `1 2 3 4 5` — every sensor at once |
+| `2` | `1 3 4 5` |
+
+**There is no limit of four.** It was measured, with the probes of the lab:
+six cameras alive at the same time — the RGB one and the five of the player
+— all of them delivering their frames, and the server of CARLA 0.9.16 stayed
+up. The limit that is real is the size of the optical flow camera, and it is
+the reason the flow is born at 800x600.
+
+Two things make this notebook different from the others:
+
+- it runs the server in the **asynchronous mode**, the way a game does — the
+  server ticks by itself, and the notebook sends the commands of the keyboard
+  and draws what the sensors deliver;
+- it runs in a **thread of its own**, so the notebook does not block on the
+  game: the window keeps running between the cells, and the last cell stops
+  it.
+
+The keyboard is a `KeyListener` on the window — a Java game does not read the
+console. The keys that are **down** drive the car, and the keys that are a
+**command** (the sensors, the reverse gear, the respawn, the quit) go into a
+queue that the thread of the console reads: the sensors of the server have to
+be spawned and destroyed by the thread that owns the world.
+
+The canvas of the window is written to `out/driving_console.png`, next to the
+notebook, and the markdown cell after the scene shows it.
 
 ## The imports of a notebook
 

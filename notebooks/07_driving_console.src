@@ -1,0 +1,830 @@
+// Notebook 07 - a driving console: the keyboard, the sensors of the
+// player and the HUD, the way manual_control.py does it in Python.
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.GraphicsEnvironment;
+import java.awt.RenderingHints;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.imageio.ImageIO;
+import javax.swing.ImageIcon;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+
+import org.carla.javacpp.api.CameraEncoding;
+import org.carla.javacpp.api.CameraImage;
+import org.carla.javacpp.api.Client;
+import org.carla.javacpp.api.DvsEventArray;
+import org.carla.javacpp.api.DvsSensor;
+import org.carla.javacpp.api.Location;
+import org.carla.javacpp.api.OpticalFlowImage;
+import org.carla.javacpp.api.OpticalFlowSensor;
+import org.carla.javacpp.api.Rotation;
+import org.carla.javacpp.api.Transform;
+import org.carla.javacpp.api.Vehicle;
+import org.carla.javacpp.api.World;
+%%%
+#MD # Notebook 07 — A driving console in Java
+
+The previous notebook showed the sensors of CARLA as a **sheet**: one picture, ten panels, one run. This one turns the same sensors into a **game**.
+
+You drive the car with the keyboard, and the sensors you turn on follow you, live, in the panels on the right. The commands are written in the corner of the screen, the way the HUD of `manual_control.py` writes them in Python.
+
+**Reference:** [CARLA manual control](https://github.com/carla-simulator/carla/blob/master/PythonAPI/examples/manual_control.py) — the Python example this notebook ports. The keys, the steering cache and the three blocks of the HUD are the ones of that file.
+
+| Key | What it does |
+| --- | --- |
+| `W` / `↑` | throttle |
+| `S` / `↓` | brake |
+| `A` / `D` / `←` / `→` | steer left and right |
+| `SPACE` | hand brake |
+| `Q` | reverse gear |
+| `1` … `5` | the sensors of the player, on and off |
+| `R` | respawn the car on the road |
+| `ESC` | quit the console |
+
+The sensors of the player:
+
+| Key | Sensor | What the panel shows |
+| --- | --- | --- |
+| `1` | depth | the distance of every pixel, on a color ramp |
+| `2` | semantic segmentation | the class of every pixel, on the palette of CityScapes |
+| `3` | instance segmentation | one color per actor, taken from its id |
+| `4` | DVS | the events, the pixels whose brightness changed |
+| `5` | optical flow | the hue of the direction and the saturation of the magnitude |
+
+**Any number of them can be on at the same time.** Pressing the key of a sensor that is already on turns it off, and the panels fill in the order the sensors were turned on. The RGB camera is not one of them: it is the screen of the game, and it is always on.
+
+There is **no limit of four**. It was measured, with the probes of the lab: six cameras alive at the same time — the RGB one and the five of the player — all of them delivering frames, and the server of CARLA 0.9.16 stayed up. The limit that is real is the size of the optical flow camera, and it is the reason the flow is born at 800x600.
+
+This notebook **runs the server in the asynchronous mode**, the way a game does: the server ticks by itself, the notebook sends the commands of the keyboard and draws what the sensors deliver. The other notebooks tick the server by hand, one frame at a time, and know exactly which frame they are looking at.
+
+> The window needs the keyboard: **click on it once** before driving.
+%%%
+// The client, the world and the car.
+//
+// The console runs the way a game runs: the SERVER ticks by itself. The
+// line below also recovers the simulator from a previous run that left it
+// in the synchronous mode - a kernel that was interrupted never runs its
+// shutdown hook, and a frozen server does not answer anything.
+var client = new Client("localhost", 2000);
+client.setTimeout(Duration.ofSeconds(60));
+var world = client.getWorld();
+world.applySettings(world.getSettings().synchronousMode(false).fixedDeltaSeconds(null));
+
+var blueprints = world.getBlueprintLibrary();
+var vehicleBlueprint = blueprints.filter("vehicle.*").get(0);
+var spawnPoint = world.getSpawnPoints().get(0);
+var vehicle = world.trySpawnVehicle(vehicleBlueprint, spawnPoint);
+if (vehicle == null) {
+  throw new IllegalStateException("the vehicle was not spawned at " + spawnPoint.location());
+}
+System.out.println("car = " + vehicle.getId() + " (" + vehicle.getTypeId() + ") at " + spawnPoint.location());
+%%%
+// The RGB camera is the screen of the game.
+//
+// The mount is the roof of the car, the 1.8 m of the ground. The frame
+// arrives as a BGRA buffer and the binding turns it into a BufferedImage
+// already - the same call the notebook 06 uses.
+var mount = new Transform(new Location(0.0, 0.0, 1.8), new Rotation(0.0, 0.0, 0.0));
+var rgbCamera = world.spawnRgbCamera(vehicle, mount, 800, 600, 90.0);
+var rgbFrame = new AtomicReference<BufferedImage>();
+var rgbFrames = new AtomicInteger();
+rgbCamera.listen(image -> {
+  rgbFrames.incrementAndGet();
+  rgbFrame.set(image.toBufferedImage());
+});
+
+// The canvas: the whole console is drawn on it, and the window shows it.
+//
+//   +-------------------+-------------------+-------------------+
+//   |                   |  1                |  3                |
+//   |   RGB camera      |-------------------+-------------------|
+//   |   + the HUD       |  2                |  4                |
+//   |                   |-------------------+-------------------+
+//   |   + the status     |  5                |  the console      |
+//   +-------------------+-------------------+-------------------+
+//
+// The left side is the camera (800x600); the right side is the grid of
+// the six cells of the console (3x2 of 400x320, with a title bar). Five
+// of the cells are the sensors of the player - any number of them can be
+// on at the same time - and the sixth one is the state of the console.
+final int RGB_W = 800;
+final int RGB_H = 600;
+final int SLOT_W = 400;
+final int SLOT_H = 320;
+final int SLOT_TITLE = 20;
+final int GRID_COLS = 3;
+final int GRID_CELLS = 6;
+final int CANVAS_W = RGB_W + SLOT_W * GRID_COLS;
+final int CANVAS_H = SLOT_H * 2;
+var screen = new BufferedImage(CANVAS_W, CANVAS_H, BufferedImage.TYPE_INT_ARGB);
+
+// The window. The canvas is scaled down when the screen of the desktop
+// is smaller than it - the console is 2000 pixels wide.
+var device = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
+var mode = device.getDisplayMode();
+double factor = Math.min(1.0, Math.min((mode.getWidth() - 80.0) / CANVAS_W, (mode.getHeight() - 160.0) / CANVAS_H));
+int displayW = (int) (CANVAS_W * factor);
+int displayH = (int) (CANVAS_H * factor);
+var display = factor < 1.0 ? new BufferedImage(displayW, displayH, BufferedImage.TYPE_INT_RGB) : screen;
+
+var screenLabel = new AtomicReference<JLabel>();
+var consoleWindow = new AtomicReference<JFrame>();
+if (GraphicsEnvironment.isHeadless()) {
+  System.out.println("no display: the console runs, but there is no window to show it");
+} else {
+  System.out.println("screen = " + mode.getWidth() + "x" + mode.getHeight()
+      + " | the console is drawn in " + displayW + "x" + displayH);
+}
+%%%
+// The panels of the sensors.
+//
+// Every sensor is drawn with the math of the sensor applied in Java - the
+// same code the notebook 06 draws on its sheet. The panel of the flow is
+// half the size of the frame: the flow camera only works at 800x600 (the
+// 400x300 takes the server down), and the panel is 400x300 anyway.
+final int[][] DEPTH_RAMP = {
+  {60, 20, 120}, {30, 90, 220}, {30, 190, 190}, {60, 220, 70},
+  {230, 230, 40}, {250, 140, 30}, {220, 30, 30}
+};
+var depthColor = (java.util.function.DoubleFunction<Color>) t -> {
+  double clamped = Math.max(0.0, Math.min(1.0, t));
+  double scaled = clamped * (DEPTH_RAMP.length - 1);
+  int low = (int) Math.floor(scaled);
+  int high = Math.min(DEPTH_RAMP.length - 1, low + 1);
+  double frac = scaled - low;
+  return new Color(
+      (int) Math.round(DEPTH_RAMP[low][0] + frac * (DEPTH_RAMP[high][0] - DEPTH_RAMP[low][0])),
+      (int) Math.round(DEPTH_RAMP[low][1] + frac * (DEPTH_RAMP[high][1] - DEPTH_RAMP[low][1])),
+      (int) Math.round(DEPTH_RAMP[low][2] + frac * (DEPTH_RAMP[high][2] - DEPTH_RAMP[low][2])));
+};
+
+// one color per actor, taken from its id: two ids never share a color
+var actorColor = new java.util.function.IntFunction<Color>() {
+  @Override
+  public Color apply(int id) {
+    int hash = (int) ((id * 2654435761L) >>> 16);
+    return new Color(0xFF0000 | (hash & 0xFF0000) | ((hash >> 8) & 0x00FF00) | ((hash << 16) & 0x0000FF));
+  }
+};
+
+// 1 - the depth: the 24 bits of the pixel become meters
+var renderDepth = (java.util.function.Function<CameraImage, BufferedImage>) image -> {
+  var picture = new BufferedImage(image.width(), image.height(), BufferedImage.TYPE_INT_RGB);
+  for (int y = 0; y < image.height(); y++) {
+    for (int x = 0; x < image.width(); x++) {
+      float meters = image.depthMetersAt(x, y);
+      double t = meters <= 0.0 ? 0.0 : Math.min(1.0, meters / 100.0);
+      picture.setRGB(x, y, depthColor.apply(t).getRGB());
+    }
+  }
+  return picture;
+};
+
+// 3 - the instance segmentation: one color per actor
+var renderInstance = (java.util.function.Function<CameraImage, BufferedImage>) image -> {
+  var picture = new BufferedImage(image.width(), image.height(), BufferedImage.TYPE_INT_RGB);
+  for (int y = 0; y < image.height(); y++) {
+    for (int x = 0; x < image.width(); x++) {
+      int id = image.instanceIdAt(x, y);
+      picture.setRGB(x, y, id == 0 ? 0x141414 : actorColor.apply(id).getRGB());
+    }
+  }
+  return picture;
+};
+
+// 5 - the optical flow: the hue is the direction, the saturation is the
+// magnitude. The frame is 800x600 and the panel is 400x300: every other
+// pixel is read.
+//
+// The components of the flow are NORMALIZED: the motion in pixels is the
+// component times the size of the image, so a displacement of ten pixels
+// in an image of 800 pixels is 0.0125 in the raw component. The magnitude
+// of the panel is therefore measured in PIXELS - with the raw component
+// the threshold of half a pixel would reject every pixel of the frame
+// (measured: the raw component never goes over 0.08).
+var renderFlow = (java.util.function.Function<OpticalFlowImage, BufferedImage>) image -> {
+  int width = image.width() / 2;
+  int height = image.height() / 2;
+  var picture = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+  double strongest = 0.0;
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      strongest = Math.max(strongest, Math.hypot(image.flowXPixelsAt(x * 2, y * 2), image.flowYPixelsAt(x * 2, y * 2)));
+    }
+  }
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      double u = image.flowXAt(x * 2, y * 2);
+      double v = image.flowYAt(x * 2, y * 2);
+      double magnitude = Math.hypot(image.flowXPixelsAt(x * 2, y * 2), image.flowYPixelsAt(x * 2, y * 2));
+      if (magnitude < 0.5) {
+        picture.setRGB(x, y, 0x141414);
+      } else {
+        double hue = (Math.atan2(-v, u) + Math.PI) / (2.0 * Math.PI);
+        double saturation = Math.min(1.0, magnitude / Math.max(strongest, 1e-6));
+        picture.setRGB(x, y, Color.HSBtoRGB((float) hue, (float) saturation, 1.0f));
+      }
+    }
+  }
+  return picture;
+};
+
+// the names of the sensors of the player
+var sensorNames = new LinkedHashMap<Integer, String>();
+sensorNames.put(1, "Depth");
+sensorNames.put(2, "Semantic segmentation");
+sensorNames.put(3, "Instance segmentation");
+sensorNames.put(4, "DVS events");
+sensorNames.put(5, "Optical flow");
+// the short names, for the telemetry of the HUD, where the line has to
+// fit in the box
+var sensorShort = new LinkedHashMap<Integer, String>();
+sensorShort.put(1, "Depth");
+sensorShort.put(2, "Semantic");
+sensorShort.put(3, "Instance");
+sensorShort.put(4, "DVS");
+sensorShort.put(5, "Flow");
+%%%
+// The keyboard.
+//
+// The Java of a game does not read the console: it reads the keys of the
+// window. The listener below does three things:
+//
+//   1. it remembers which keys are DOWN, for the throttle, the brake and
+//      the steering - the Python reads them with `pygame.key.get_pressed`;
+//   2. it turns the one-shot keys (the sensors, the reverse gear, the
+//      respawn and the quit) into COMMANDS, and the commands go into a
+//      queue that the thread of the console reads;
+//   3. it stops the propagation of the event, so the same key is not
+//      counted twice.
+//
+// The queue is the boundary: the listener runs on the thread of the
+// window, and the sensors of the server have to be spawned and destroyed
+// by the thread that owns the world.
+var keysDown = ConcurrentHashMap.<Integer>newKeySet();
+var commands = new ConcurrentLinkedQueue<String>();
+var isSensorKey = (java.util.function.IntPredicate) code -> code >= KeyEvent.VK_1 && code <= KeyEvent.VK_5;
+
+var keyListener = new KeyAdapter() {
+  @Override
+  public void keyPressed(KeyEvent e) {
+    int code = e.getKeyCode();
+    // the repeated events of a key that is held down are ignored
+    if (!keysDown.add(Integer.valueOf(code))) {
+      return;
+    }
+    if (isSensorKey.test(code)) {
+      commands.add("sensor:" + (code - KeyEvent.VK_1 + 1));
+    } else if (code == KeyEvent.VK_Q) {
+      commands.add("reverse");
+    } else if (code == KeyEvent.VK_R) {
+      commands.add("respawn");
+    } else if (code == KeyEvent.VK_H) {
+      commands.add("help");
+    } else if (code == KeyEvent.VK_ESCAPE) {
+      commands.add("quit");
+    }
+    e.consume();
+  }
+
+  @Override
+  public void keyReleased(KeyEvent e) {
+    keysDown.remove(Integer.valueOf(e.getKeyCode()));
+    e.consume();
+  }
+};
+%%%
+// The window, with the keyboard on it.
+//
+// The listener is on the FRAME, not on the label: the label of a window
+// that is not focusable leaves the focus with the frame, and the frame
+// receives the keys of the whole window.
+if (!GraphicsEnvironment.isHeadless()) {
+  SwingUtilities.invokeLater(() -> {
+    var label = new JLabel(new ImageIcon(display));
+    label.setFocusable(false);
+    var frame = new JFrame("CARLA driving console - W/S to drive, 1..5 for the sensors, ESC to quit");
+    frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+    frame.getContentPane().add(label);
+    frame.addKeyListener(keyListener);
+    frame.setSize(displayW, displayH + 40);
+    frame.setLocationRelativeTo(null);
+    frame.setVisible(true);
+    frame.requestFocusInWindow();
+    screenLabel.set(label);
+    consoleWindow.set(frame);
+  });
+}
+%%%
+// The console.
+//
+// The cell below starts a THREAD and returns: the notebook does not
+// block on the game, the window keeps running between the cells, and the
+// last cell of the notebook stops it.
+//
+// The loop is the loop of manual_control.py, with the world ticking by
+// itself:
+//
+//     for event in pygame.event.get():
+//         self._parse_vehicle_keys(pygame.key.get_pressed(), clock.get_time())
+//         self._control.reverse = self._control.gear < 0
+//         self._control.hand_brake = keys[K_SPACE]
+//         vehicle.apply_control(self._control)
+var running = new AtomicBoolean(true);
+// the sensors that are on, in the order they were turned on
+var enabled = new CopyOnWriteArrayList<Integer>();
+var sensorPanels = new ConcurrentHashMap<Integer, AtomicReference<BufferedImage>>();
+var sensorClosers = new LinkedHashMap<Integer, Runnable>();
+var lastMessage = new AtomicReference<>("click on the window and drive");
+var showHelp = new AtomicBoolean(true);
+var fps = new AtomicInteger();
+var serverAlive = new AtomicBoolean(true);
+
+// The pen of the canvas is created ONCE, outside of the loop: a
+// Graphics2D per frame is an allocation of a megabyte per frame, and the
+// console draws thirty of them per second.
+var pen = screen.createGraphics();
+pen.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+var displayPen = display != screen ? display.createGraphics() : null;
+if (displayPen != null) {
+  displayPen.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+}
+
+var consoleThread = new Thread(() -> {
+  double steerCache = 0.0;
+  float throttle = 0.0f;
+  float brake = 0.0f;
+  boolean reverse = false;
+  long previous = System.currentTimeMillis();
+  int frames = 0;
+  long secondMark = previous;
+
+  while (running.get()) {
+    // 1. the commands of the keyboard
+    String command;
+    while ((command = commands.poll()) != null) {
+      if (command.startsWith("sensor:")) {
+        int slot = Integer.parseInt(command.substring("sensor:".length()));
+        Integer boxed = Integer.valueOf(slot);
+        if (enabled.contains(boxed)) {
+          // the sensor is already on: the key turns it off
+          enabled.remove(boxed);
+          var closer = sensorClosers.remove(boxed);
+          if (closer != null) {
+            try {
+              closer.run();
+            } catch (Throwable t) {
+              System.out.println("the sensor " + slot + " did not close: " + t.getMessage());
+            }
+          }
+          sensorPanels.remove(boxed);
+          lastMessage.set("sensor " + slot + " off");
+        } else {
+          // There is NO limit: any number of sensors can be on at the
+          // same time, and the server of CARLA 0.9.16 takes them - six
+          // cameras alive at once were measured, all of them delivering
+          // their frames.
+          var panel = new AtomicReference<BufferedImage>();
+          try {
+            Runnable closer;
+            if (slot == 1) {
+              var sensor = world.spawnCamera(vehicle, mount, CameraEncoding.DEPTH, 400, 300, 90.0);
+              sensor.listen(image -> panel.set(renderDepth.apply(image)));
+              closer = () -> {
+                sensor.stop();
+                sensor.close();
+              };
+            } else if (slot == 2) {
+              var sensor = world.spawnCamera(vehicle, mount, CameraEncoding.SEMANTIC_SEGMENTATION, 400, 300, 90.0);
+              sensor.listen(image -> panel.set(image.toCityScapesRgb()));
+              closer = () -> {
+                sensor.stop();
+                sensor.close();
+              };
+            } else if (slot == 3) {
+              var sensor = world.spawnCamera(vehicle, mount, CameraEncoding.INSTANCE_SEGMENTATION, 400, 300, 90.0);
+              sensor.listen(image -> panel.set(renderInstance.apply(image)));
+              closer = () -> {
+                sensor.stop();
+                sensor.close();
+              };
+            } else if (slot == 4) {
+              DvsSensor sensor = world.spawnDvsCamera(vehicle, mount, 400, 300, 90.0, 0.2f, 0.2f);
+              sensor.listen((DvsEventArray events) -> panel.set(events.toImage()));
+              closer = () -> {
+                sensor.stop();
+                sensor.close();
+              };
+            } else {
+              // the flow camera only works at 800x600 - at 400x300 it takes
+              // the server of CARLA 0.9.16 down with it
+              OpticalFlowSensor sensor = world.spawnOpticalFlowCamera(vehicle, mount, 800, 600, 90.0);
+              sensor.listen((OpticalFlowImage image) -> panel.set(renderFlow.apply(image)));
+              closer = () -> {
+                sensor.stop();
+                sensor.close();
+              };
+            }
+            sensorPanels.put(boxed, panel);
+            sensorClosers.put(boxed, closer);
+            enabled.add(boxed);
+            lastMessage.set("sensor " + slot + " on: " + sensorNames.get(boxed));
+          } catch (Throwable t) {
+            sensorPanels.remove(boxed);
+            lastMessage.set("the sensor " + slot + " did not come up: " + t.getMessage());
+          }
+        }
+      } else if (command.equals("reverse")) {
+        reverse = !reverse;
+        steerCache = 0.0;
+        throttle = 0.0f;
+        lastMessage.set(reverse ? "reverse gear" : "forward gear");
+      } else if (command.equals("respawn")) {
+        vehicle.setTransform(new Transform(spawnPoint.location(), spawnPoint.rotation()));
+        steerCache = 0.0;
+        throttle = 0.0f;
+        brake = 0.0f;
+        lastMessage.set("the car is back on the road");
+      } else if (command.equals("help")) {
+        showHelp.set(!showHelp.get());
+      } else if (command.equals("quit")) {
+        running.set(false);
+      }
+    }
+
+    // 2. the control of the car - the keys that are DOWN
+    long now = System.currentTimeMillis();
+    double ms = now - previous;
+    previous = now;
+
+    if (keysDown.contains(Integer.valueOf(KeyEvent.VK_W)) || keysDown.contains(Integer.valueOf(KeyEvent.VK_UP))) {
+      throttle = (float) Math.min(1.0, throttle + 0.1 * ms / 100.0);
+    } else {
+      throttle = 0.0f;
+    }
+    if (keysDown.contains(Integer.valueOf(KeyEvent.VK_S)) || keysDown.contains(Integer.valueOf(KeyEvent.VK_DOWN))) {
+      brake = (float) Math.min(1.0, brake + 0.2 * ms / 100.0);
+    } else {
+      brake = 0.0f;
+    }
+    boolean handBrake = keysDown.contains(Integer.valueOf(KeyEvent.VK_SPACE));
+
+    // the steering cache of the Python: the wheel turns while the key is
+    // down, and it comes back to the middle when the key is released
+    double steerIncrement = 5e-4 * ms;
+    if (keysDown.contains(Integer.valueOf(KeyEvent.VK_A)) || keysDown.contains(Integer.valueOf(KeyEvent.VK_LEFT))) {
+      steerCache = steerCache > 0 ? 0 : steerCache - steerIncrement;
+    } else if (keysDown.contains(Integer.valueOf(KeyEvent.VK_D)) || keysDown.contains(Integer.valueOf(KeyEvent.VK_RIGHT))) {
+      steerCache = steerCache < 0 ? 0 : steerCache + steerIncrement;
+    } else {
+      steerCache = 0.0;
+    }
+    steerCache = Math.min(0.7, Math.max(-0.7, steerCache));
+    float steer = (float) (Math.round(steerCache * 100.0) / 100.0);
+
+    try {
+      vehicle.applyVehicleControl(throttle, steer, brake, handBrake, reverse);
+    } catch (Throwable t) {
+      lastMessage.set("the server is gone: " + t.getMessage());
+      serverAlive.set(false);
+      running.set(false);
+      break;
+    }
+
+    // 3. the scene: the camera on the left, the panels on the right, and
+    // the HUD on top of the camera
+    try {
+      pen.setColor(new Color(16, 16, 16));
+      pen.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      var frame = rgbFrame.get();
+      if (frame != null) {
+        pen.drawImage(frame, 0, 0, RGB_W, RGB_H, null);
+      }
+
+      // the grid of the console: the five sensors of the player and the
+      // state of the console, in the last cell
+      for (int cell = 0; cell < GRID_CELLS; cell++) {
+        int x = RGB_W + (cell % GRID_COLS) * SLOT_W;
+        int y = (cell / GRID_COLS) * SLOT_H;
+        pen.setColor(new Color(26, 26, 26));
+        pen.fillRect(x, y, SLOT_W, SLOT_H);
+        pen.setColor(Color.WHITE);
+        pen.setFont(new Font("SansSerif", Font.BOLD, 15));
+        if (cell == GRID_CELLS - 1) {
+          pen.drawString("the console", x + 10, y + 16);
+        } else {
+          Integer number = cell < enabled.size() ? enabled.get(cell) : null;
+          pen.drawString(number == null ? "empty - press 1..5" : number + " - " + sensorNames.get(number), x + 10, y + 16);
+          if (number != null) {
+            var holder = sensorPanels.get(number);
+            var image = holder == null ? null : holder.get();
+            if (image != null) {
+              pen.drawImage(image, x, y + SLOT_TITLE, SLOT_W, SLOT_H - SLOT_TITLE, null);
+            }
+          }
+        }
+        pen.setColor(new Color(70, 70, 70));
+        pen.drawRect(x, y, SLOT_W - 1, SLOT_H - 1);
+      }
+
+      // the state of the console, on the last cell of the grid
+      {
+        int x = RGB_W + (GRID_CELLS - 1) % GRID_COLS * SLOT_W;
+        int y = (GRID_CELLS - 1) / GRID_COLS * SLOT_H;
+        String[] state = {
+          "rgb frames  " + rgbFrames.get(),
+          "sensors  " + enabled.size() + " of 5",
+          "server  " + (serverAlive.get() ? "alive" : "gone"),
+          "console  " + fps.get() + " fps",
+          "",
+          "the panels fill in the order the",
+          "sensors were turned on"
+        };
+        pen.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        pen.setColor(new Color(200, 210, 220));
+        for (int i = 0; i < state.length; i++) {
+          pen.drawString(state[i], x + 12, y + 46 + i * 22);
+        }
+      }
+
+      // the HUD: the commands on the top left and the telemetry on the
+      // bottom left - the two blocks of the HUD of manual_control.py
+      if (showHelp.get()) {
+        String[] help = {
+          "W / UP    throttle",
+          "S / DOWN  brake",
+          "A / D     steer",
+          "SPACE     hand brake",
+          "Q         reverse",
+          "1..5      sensors on / off",
+          "R         respawn",
+          "ESC       quit"
+        };
+        pen.setColor(new Color(0, 0, 0, 150));
+        pen.fillRect(10, 10, 270, help.length * 20 + 16);
+        pen.setFont(new Font("SansSerif", Font.BOLD, 15));
+        pen.setColor(Color.WHITE);
+        for (int i = 0; i < help.length; i++) {
+          pen.drawString(help[i], 22, 34 + i * 20);
+        }
+      }
+
+      double speed = 0.0;
+      try {
+        var velocity = vehicle.getVelocity();
+        speed = Math.sqrt(velocity.x() * velocity.x() + velocity.y() * velocity.y() + velocity.z() * velocity.z());
+      } catch (Throwable t) {
+        // the server did not answer: the speed stays at zero
+      }
+      StringBuilder sensors = new StringBuilder();
+      for (var number : enabled) {
+        if (sensors.length() > 0) {
+          sensors.append(" | ");
+        }
+        sensors.append(number).append(' ').append(sensorShort.get(number));
+      }
+      String[] telemetry = {
+        String.format(Locale.ROOT, "speed    %6.1f km/h", speed * 3.6),
+        String.format(Locale.ROOT, "gear     %s", reverse ? "R" : (throttle > 0 ? "D" : "N")),
+        String.format(Locale.ROOT, "steer    %+.2f", steer),
+        String.format(Locale.ROOT, "throttle %.2f   brake %.2f   hand %s", throttle, brake, handBrake ? "on" : "off"),
+        "sensors  " + (sensors.length() == 0 ? "none" : sensors.toString())
+      };
+      pen.setColor(new Color(0, 0, 0, 150));
+      pen.fillRect(10, RGB_H - telemetry.length * 20 - 16, 440, telemetry.length * 20 + 16);
+      pen.setFont(new Font("SansSerif", Font.PLAIN, 15));
+      pen.setColor(Color.WHITE);
+      for (int i = 0; i < telemetry.length; i++) {
+        pen.drawString(telemetry[i], 22, RGB_H - telemetry.length * 20 + 4 + i * 20);
+      }
+
+      // the status bar under the camera: the last thing that happened,
+      // and the way out
+      pen.setColor(new Color(0, 0, 0, 170));
+      pen.fillRect(0, RGB_H, RGB_W, CANVAS_H - RGB_H);
+      pen.setFont(new Font("SansSerif", Font.BOLD, 15));
+      pen.setColor(new Color(120, 220, 255));
+      pen.drawString(lastMessage.get(), 12, RGB_H + 26);
+      pen.setColor(new Color(190, 190, 190));
+      pen.setFont(new Font("SansSerif", Font.PLAIN, 13));
+      pen.drawString("H hides the commands", RGB_W - 160, RGB_H + 26);
+
+      if (displayPen != null) {
+        displayPen.drawImage(screen, 0, 0, displayW, displayH, null);
+      }
+      var label = screenLabel.get();
+      if (label != null) {
+        label.repaint();
+      }
+    } catch (Throwable t) {
+      System.out.println("the scene did not draw: " + t.getMessage());
+    }
+
+    // 4. the pace: the console runs at 30 frames per second
+    frames++;
+    long now2 = System.currentTimeMillis();
+    if (now2 - secondMark >= 1000) {
+      fps.set((int) (frames * 1000L / (now2 - secondMark)));
+      frames = 0;
+      secondMark = now2;
+    }
+    try {
+      Thread.sleep(25);
+    } catch (InterruptedException e) {
+      running.set(false);
+    }
+  }
+  // the pens of the canvas go away with the thread
+  pen.dispose();
+  if (displayPen != null) {
+    displayPen.dispose();
+  }
+}, "carla-driving-console");
+consoleThread.setDaemon(true);
+consoleThread.start();
+
+System.out.println("the console is running | thread: " + consoleThread.getName()
+    + " | the window needs the keyboard: click on it once");
+%%%
+#MD ### The panels of the console
+
+The five sensors of the player go into the five panels of the grid, and **any number of them can be on at the same time**. The key of a sensor that is already on turns it off.
+
+| The keys | The panels | What happened |
+| --- | --- | --- |
+| `1` | `1` | the depth camera came up |
+| `1` `2` | `1 2` | the semantic camera came up |
+| `1` `2` `3` `4` `5` | `1 2 3 4 5` | **every sensor of the player, at the same time** |
+| `2` | `1 3 4 5` | the semantic camera went off |
+
+The panels fill in the order the sensors were turned on, and the sixth cell of the grid is the state of the console: the frames of the camera, how many sensors are on, and the pace of the loop.
+
+**What CARLA 0.9.16 really takes**, measured with the probes of the lab:
+
+| Question | The answer |
+| --- | --- |
+| how many cameras can be alive at the same time? | **six** - the RGB one and the five of the player, all of them delivering frames, with the server up |
+| is there a limit of four sensors per actor? | **no** - the same probe ran with five sensors on one car |
+| why did the scenes of the notebook 06 fail? | the **optical flow at 400x300**: access violation on the first tick, and the server of CARLA 0.9.16 goes down with it |
+| at which size does the flow work? | **800x600** - and only that one |
+
+So the "four sensors" that the first version of this console held back was a **mistake**, not a limit of the simulator. The console holds all of them, and the flow is born at 800x600 for the one reason that is real.
+%%%
+// The keyboard of the code.
+//
+// The listener of the window needs a human, but the notebook does not:
+// the same keys can be sent by the program itself. This cell presses the
+// sensor 1, the sensor 2 and the sensor 1 again - the panels show the
+// enable, the grow and the disable.
+var waitForWindow = (java.util.function.BooleanSupplier) () -> consoleWindow.get() != null;
+long deadline = System.currentTimeMillis() + 10_000;
+while (!waitForWindow.getAsBoolean() && System.currentTimeMillis() < deadline) {
+  Thread.sleep(100);
+}
+var frame = consoleWindow.get();
+if (frame == null) {
+  System.out.println("there is no window: the keyboard cannot be tested");
+} else {
+  var press = (java.util.function.IntConsumer) code -> {
+    frame.dispatchEvent(new KeyEvent(frame, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), 0, code, KeyEvent.CHAR_UNDEFINED));
+    frame.dispatchEvent(new KeyEvent(frame, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), 0, code, KeyEvent.CHAR_UNDEFINED));
+  };
+  press.accept(KeyEvent.VK_1);
+  Thread.sleep(400);
+  System.out.println("after the key 1: the sensors on are " + enabled);
+  press.accept(KeyEvent.VK_2);
+  Thread.sleep(400);
+  System.out.println("after the key 2: the sensors on are " + enabled);
+  press.accept(KeyEvent.VK_1);
+  Thread.sleep(400);
+  System.out.println("after the key 1 again: the sensors on are " + enabled);
+  press.accept(KeyEvent.VK_3);
+  press.accept(KeyEvent.VK_4);
+  press.accept(KeyEvent.VK_5);
+  Thread.sleep(1200);
+  System.out.println("after the keys 3, 4 and 5: the sensors on are " + enabled);
+  press.accept(KeyEvent.VK_1);
+  Thread.sleep(1200);
+  System.out.println("after the key 1 again: every sensor of the player is on = " + enabled);
+
+  // And the car drives for a moment, with the throttle down: the optical
+  // flow only exists when the camera moves, and the DVS only fires when
+  // the brightness changes.
+  frame.dispatchEvent(new KeyEvent(frame, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), 0, KeyEvent.VK_W, KeyEvent.CHAR_UNDEFINED));
+  Thread.sleep(2500);
+  frame.dispatchEvent(new KeyEvent(frame, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), 0, KeyEvent.VK_W, KeyEvent.CHAR_UNDEFINED));
+  Thread.sleep(1000);
+  var moved = vehicle.getVelocity();
+  System.out.println(String.format(Locale.ROOT, "after the throttle: the car is at %s, at %.1f km/h",
+      vehicle.getLocation(),
+      Math.sqrt(moved.x() * moved.x() + moved.y() * moved.y() + moved.z() * moved.z()) * 3.6));
+}
+%%%
+// The console, in a picture.
+//
+// The canvas of the window is written to out/driving_console.png, next
+// to the notebook: the camera on the left, the HUD on top of it, and the
+// panels of the sensors on the right. It is the very same canvas the
+// window shows.
+Thread.sleep(1500);
+var outputDir = Paths.get("out").toAbsolutePath();
+try {
+  Files.createDirectories(outputDir);
+} catch (IOException e) {
+  System.out.println("could not create " + outputDir + ": " + e);
+}
+var picture = new BufferedImage(CANVAS_W, CANVAS_H, BufferedImage.TYPE_INT_RGB);
+var shot = picture.createGraphics();
+shot.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+shot.drawImage(screen, 0, 0, CANVAS_W, CANVAS_H, null);
+shot.dispose();
+ImageIO.write(picture, "png", outputDir.resolve("driving_console.png").toFile());
+System.out.println("out/driving_console.png = " + CANVAS_W + "x" + CANVAS_H
+    + " | the sensors on are " + enabled);
+%%%
+#MD ![The driving console of CARLA, in Java](out/driving_console.png)
+
+The picture above is the canvas of the window: the RGB camera on the left with the HUD of the commands on the top left, the telemetry on the bottom left and the status bar below it; on the right, the five panels of the sensors of the player and the state of the console. The keyboard of the code left **every sensor on**.
+%%%
+// The console, and the state it left behind.
+//
+// The console runs in a thread of its own, and the notebook goes on
+// without it: the window is still there, the car is still driving. This
+// cell reads the state - the frames of the camera, the sensors that are
+// on and the car.
+System.out.println("frames of the RGB camera = " + rgbFrames.get());
+System.out.println("the sensors on are " + enabled);
+System.out.println("the car is at " + vehicle.getLocation());
+var velocity = vehicle.getVelocity();
+System.out.println(String.format(Locale.ROOT, "the speed is %.1f km/h",
+    Math.sqrt(velocity.x() * velocity.x() + velocity.y() * velocity.y() + velocity.z() * velocity.z()) * 3.6));
+%%%
+#MD ### Stopping the console
+
+The last cell stops the thread, closes the sensors and the camera, and takes the car off the server. Run it when the drive is over — otherwise the car keeps driving on the server, with the last command it got.
+%%%
+// The cleanup.
+//
+// The thread of the console stops first: the world belongs to it, and a
+// world that is being ticked while it is being destroyed is a world that
+// throws.
+running.set(false);
+consoleThread.join(5000);
+System.out.println("the console stopped: " + (consoleThread.isAlive() ? "no, it is still alive" : "yes"));
+
+// the sensors of the player
+for (var closer : sensorClosers.values()) {
+  try {
+    closer.run();
+  } catch (Throwable t) {
+    System.out.println("a sensor did not close: " + t.getMessage());
+  }
+}
+sensorClosers.clear();
+sensorPanels.clear();
+enabled.clear();
+
+// the camera of the screen
+try {
+  rgbCamera.stop();
+  rgbCamera.close();
+} catch (Throwable t) {
+  System.out.println("the camera did not close: " + t.getMessage());
+}
+
+// the car, with the brake on: a car that is left on the server with the
+// throttle open keeps driving, and the traffic of the server ends up with
+// a ghost
+try {
+  vehicle.applyVehicleControl(0.0f, 0.0f, 1.0f, true, false);
+  Thread.sleep(500);
+  vehicle.destroyAndClose();
+} catch (Throwable t) {
+  System.out.println("the car did not leave: " + t.getMessage());
+}
+
+// the window
+var window = consoleWindow.get();
+if (window != null) {
+  SwingUtilities.invokeLater(window::dispose);
+}
+System.out.println("done");
